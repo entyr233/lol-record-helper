@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LOL 战绩助手
 // @namespace    mscststs
-// @version      2.24.0
+// @version      2.24.1
 // @description  LOL 战绩助手：英雄联盟国服战绩查询，支持官方助手登录、大区切换与掌盟详情回退
 // @author       mscststs
 // @homepage     https://github.com/entyr233/lol-record-helper
@@ -23,7 +23,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        unsafeWindow
-// @resource     lol-tft-ui https://github.com/entyr233/lol-record-helper/releases/download/v2.24.0/lol-tft-ui.js
+// @resource     lol-tft-ui https://github.com/entyr233/lol-record-helper/releases/download/v2.24.1/lol-tft-ui.js
 // @connect      mlol.qt.qq.com
 // @connect      lol.qq.com
 // @connect      game.gtimg.cn
@@ -353,10 +353,10 @@
   }
   function createUiLoader(warn) {
     const UI_RESOURCE = "lol-tft-ui";
-    const UI_TAG = "v2.24.0";
+    const UI_TAG = "v2.24.1";
     const UI_URLS = buildUiUrls("entyr233/lol-record-helper", UI_TAG);
     const UI_URL = UI_URLS[0];
-    const UI_SHA256 = "73ee0d7601e738f58892127b0b4bae4c127fb2224f85f76709029d0c3bcb6682";
+    const UI_SHA256 = "5e6d1413d7b534c9b8c735c3e96684adf6783a3ae1fd9475463b39fb9512f28b";
     let libCache = null;
     let libPromise = null;
     function verifyAndEvaluate(text) {
@@ -486,7 +486,7 @@
 
   // userscript/src/overlay.ts
   function createPanel(log, warn) {
-    const VERSION = "2.24.0";
+    const VERSION = "2.24.1";
     const Z = "2147483000";
     const STYLE_ID = "lol-tft-entry-style";
     function officialHelperUrl() {
@@ -603,6 +603,7 @@
     function closePanel() {
       generation += 1;
       loading = false;
+      document.removeEventListener("keydown", onKeydown);
       if (mounted) {
         try {
           mounted.unmount();
@@ -727,6 +728,7 @@
       overlay.appendChild(head);
       overlay.appendChild(host);
       document.body.appendChild(overlay);
+      document.addEventListener("keydown", onKeydown);
       document.documentElement.style.overflow = "hidden";
       host.textContent = "正在加载战绩界面…";
       try {
@@ -758,22 +760,44 @@
         if (currentGeneration === generation) loading = false;
       }
     }
-    function collectFocusable(root) {
-      const selector = "button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])";
+    function hasInnerModal(root) {
+      if (root.querySelector("[aria-modal='true']:not([hidden])")) return true;
+      const all = root.querySelectorAll("*");
+      for (let i = 0; i < all.length; i++) {
+        const shadow = all[i].shadowRoot;
+        if (shadow && hasInnerModal(shadow)) return true;
+      }
+      return false;
+    }
+    function collectFocusable(root, requireRects) {
+      const selector = "button:not([disabled]),a[href],input:not([disabled]):not([type='hidden']),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])";
+      const hasLayout = requireRects != null ? requireRects : root instanceof Element && root.getClientRects().length > 0;
       let result = Array.from(root.querySelectorAll(selector));
       const all = root.querySelectorAll("*");
       for (let i = 0; i < all.length; i++) {
         const shadow = all[i].shadowRoot;
-        if (shadow) result = result.concat(collectFocusable(shadow));
+        if (shadow) result = result.concat(collectFocusable(shadow, hasLayout));
       }
       return result.filter(function(el) {
-        return el.getClientRects().length > 0;
+        if (el.hidden || el.closest("[hidden]")) return false;
+        const tabIndex = el.getAttribute("tabindex");
+        if (tabIndex !== null && Number(tabIndex) < 0) return false;
+        if (hasLayout && el.getClientRects().length === 0) return false;
+        return true;
       });
     }
-    document.addEventListener("keydown", function(event) {
+    function onKeydown(event) {
       var _a;
-      if (event.key === "Escape" && overlay) closePanel();
-      if (event.key !== "Tab" || !overlay) return;
+      if (!overlay || !overlay.isConnected) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (hasInnerModal(overlay)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closePanel();
+        return;
+      }
+      if (event.key !== "Tab") return;
       const items = collectFocusable(overlay);
       if (!items.length) return;
       const first = items[0];
@@ -782,7 +806,7 @@
       while ((_a = active == null ? void 0 : active.shadowRoot) == null ? void 0 : _a.activeElement) active = active.shadowRoot.activeElement;
       if (!items.includes(active)) {
         event.preventDefault();
-        first.focus();
+        (event.shiftKey ? last : first).focus();
         return;
       }
       if (event.shiftKey && active === first) {
@@ -792,7 +816,7 @@
         event.preventDefault();
         first.focus();
       }
-    });
+    }
     return { openPanel, closePanel, injectStyle, mountHelperPanel };
   }
 
@@ -836,7 +860,7 @@
 
   // userscript/src/shell.ts
   function startShell() {
-    const VERSION = "2.24.0";
+    const VERSION = "2.24.1";
     registerMenuCommands(() => openPanel());
     installHelperTgpBridge();
     if (isLolQqBridgeHost()) {

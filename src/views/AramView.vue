@@ -98,6 +98,7 @@
             type="button"
             class="aram-row"
             :class="{ 'aram-row--cur': item.id === selectedId }"
+            :aria-current="item.id === selectedId ? 'true' : undefined"
             @click="select(item.id)"
           >
             <span class="aram-rank">{{ index + 1 }}</span>
@@ -123,7 +124,7 @@
         </div>
       </Panel>
 
-      <Panel :title="detailTitle" class="aram-detail-panel">
+      <Panel ref="detailPanelRef" :title="detailTitle" class="aram-detail-panel">
         <section v-if="tab === 'augments' && selectedAugment" aria-label="强化详情">
           <header class="aram-detail-head">
             <img
@@ -203,7 +204,7 @@
           </template>
         </section>
 
-        <p v-else class="state-text">{{ tab === "augments" ? "选择左侧强化查看详情" : "选择左侧英雄查看推荐搭配" }}</p>
+        <p v-else class="state-text">{{ tab === "augments" ? "选择强化查看详情" : "选择英雄查看推荐搭配" }}</p>
       </Panel>
     </div>
 
@@ -238,6 +239,7 @@ const rarityFilter = ref<"all" | "prismatic" | "gold" | "silver">("all");
 const query = ref("");
 const selectedAugmentId = ref<number | null>(null);
 const selectedChampionId = ref<number | null>(null);
+const detailPanelRef = ref<InstanceType<typeof Panel> | null>(null);
 const championHeading = ref<HTMLElement | null>(null);
 const detail = shallowRef<AramggChampionDetail | null>(null);
 const recommendedBuild = computed(() => detail.value?.builds.find((build) => build.queueId === 2400 || build.queueId == null));
@@ -319,12 +321,32 @@ function itemIcon(id: number): string {
   return "https://cdn.dtodo.cn/hextech/item-icons/" + id + ".png";
 }
 
+function scrollDetailIntoView(): void {
+  const element = detailPanelRef.value?.$el;
+  if (!(element instanceof HTMLElement)) return;
+  const rect = element.getBoundingClientRect?.();
+  const isStacked =
+    typeof window !== "undefined" &&
+    (window.innerWidth <= 1100 || (rect != null && rect.top >= window.innerHeight));
+  if (!isStacked) return;
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // jsdom 里没有 scrollIntoView，做可选调用保护
+  element.scrollIntoView?.({
+    behavior: prefersReducedMotion ? "auto" : "smooth",
+    block: "nearest"
+  });
+}
+
 function select(id: number): void {
   if (tab.value === "augments") {
     selectedAugmentId.value = id;
-    return;
+  } else {
+    void selectChampion(id);
   }
-  void selectChampion(id);
+  void nextTick(scrollDetailIntoView);
 }
 
 function openRecommendedChampion(id: number): void {

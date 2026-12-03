@@ -31,9 +31,34 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(page.locator(".detail-team .detail-player")).toHaveCount(10);
     for (const name of ["概要", "伤害", "技能"]) {
       await page.locator(".detail-toolbar").getByRole("button", { name, exact: true }).click();
-      if (viewport.width === 390) {
-        const detailWidth = await page.locator(".battle-list-detail").evaluate(el => ({ content: el.scrollWidth, viewport: el.clientWidth }));
-        expect(detailWidth.content).toBeLessThanOrEqual(detailWidth.viewport + 1);
+      const detailWidth = await page.locator(".battle-list-detail").evaluate(el => ({ content: el.scrollWidth, viewport: el.clientWidth }));
+      expect(detailWidth.content).toBeLessThanOrEqual(detailWidth.viewport + 1);
+      const teamChecks = await page.locator(".detail-team").evaluateAll(teams =>
+        teams.map(team => {
+          const teamRect = team.getBoundingClientRect();
+          const scoreOverflows = Array.from(team.querySelectorAll(".dp-score")).map(score => {
+            const rect = score.getBoundingClientRect();
+            return { width: rect.width, overflow: rect.right - teamRect.right };
+          });
+          const extraSelector = team.querySelector(".dp-items") ? ".dp-items" : team.querySelector(".cast") ? ".cast" : "";
+          const extraMaxOverflow = extraSelector
+            ? Math.max(...Array.from(team.querySelectorAll(extraSelector)).map(node => node.getBoundingClientRect().right - teamRect.right))
+            : 0;
+          return {
+            content: team.scrollWidth,
+            viewport: team.clientWidth,
+            minScoreWidth: Math.min(...scoreOverflows.map(item => item.width)),
+            maxScoreOverflow: Math.max(...scoreOverflows.map(item => item.overflow)),
+            extraMaxOverflow
+          };
+        })
+      );
+      expect(teamChecks).toHaveLength(2);
+      for (const team of teamChecks) {
+        expect(team.content).toBeLessThanOrEqual(team.viewport + 1);
+        expect(team.minScoreWidth).toBeGreaterThan(0);
+        expect(team.maxScoreOverflow).toBeLessThanOrEqual(1);
+        expect(team.extraMaxOverflow).toBeLessThanOrEqual(1);
       }
       await expectNoAxeViolations(page);
     }
@@ -86,6 +111,23 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await page.getByRole("link", { name: "海克斯数据" }).click();
     const rows = page.locator(".aram-row");
     await expect(rows).toHaveCount(2);
+    if (viewport.width === 390) {
+      const aramLayout = await rows.first().evaluate(row => {
+        const name = row.querySelector(".aram-name b");
+        const table = row.closest(".aram-table");
+        return {
+          nameWidth: name ? name.getBoundingClientRect().width : 0,
+          rowHeight: row.getBoundingClientRect().height,
+          tableScroll: table ? table.scrollWidth : 0,
+          tableClient: table ? table.clientWidth : 0
+        };
+      });
+      expect(aramLayout.nameWidth).toBeGreaterThanOrEqual(120);
+      expect(aramLayout.rowHeight).toBeGreaterThanOrEqual(44);
+      expect(aramLayout.tableScroll).toBeLessThanOrEqual(aramLayout.tableClient + 1);
+      const refreshHeight = await page.getByRole("button", { name: "刷新数据" }).evaluate(el => el.getBoundingClientRect().height);
+      expect(refreshHeight).toBeLessThan(40);
+    }
     await rows.first().focus();
     await page.keyboard.press("Enter");
     await expect(page.locator(".aram-detail-title")).toHaveText("测试强化");

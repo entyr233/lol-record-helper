@@ -105,36 +105,14 @@
     <template v-else-if="mode === '伤害'">
       <span class="dp-damage">
         <Histogram
-          :value="damageValue('totalDamageToChampions')"
-          :max="maxValues.totalDamageToChampions"
-          color="#c85f13"
-          :text="damageText('totalDamageToChampions')"
-          :highlight="isTop('totalDamageToChampions')"
-          :title="damageTitle('totalDamageToChampions', '对英雄总伤害')"
-        />
-        <Histogram
-          :value="damageValue('magicDamageToChampions')"
-          :max="maxValues.magicDamageToChampions"
-          color="#7574c9"
-          :text="damageText('magicDamageToChampions')"
-          :highlight="isTop('magicDamageToChampions')"
-          :title="damageTitle('magicDamageToChampions', '魔法伤害')"
-        />
-        <Histogram
-          :value="damageValue('physicalDamageToChampions')"
-          :max="maxValues.physicalDamageToChampions"
-          color="#009cda"
-          :text="damageText('physicalDamageToChampions')"
-          :highlight="isTop('physicalDamageToChampions')"
-          :title="damageTitle('physicalDamageToChampions', '物理伤害')"
-        />
-        <Histogram
-          :value="damageValue('trueDemageToChampions')"
-          :max="maxValues.trueDemageToChampions"
-          color="#cccccc"
-          :text="damageText('trueDemageToChampions')"
-          :highlight="isTop('trueDemageToChampions')"
-          :title="damageTitle('trueDemageToChampions', '真实伤害')"
+          v-for="bar in DAMAGE_LEGEND"
+          :key="bar.key"
+          :value="damageValue(bar.key)"
+          :max="maxValues[bar.key]"
+          :color="bar.color"
+          :text="damageText(bar.key)"
+          :highlight="isTop(bar.key)"
+          :title="damageTitle(bar.key, bar.label)"
         />
       </span>
     </template>
@@ -142,6 +120,15 @@
     <span class="dp-score">{{ gameScore }}</span>
   </div>
 </template>
+
+<script lang="ts">
+export const DAMAGE_LEGEND = [
+  { key: "totalDamageToChampions", label: "对英雄总伤害", color: "#d9a441" },
+  { key: "magicDamageToChampions", label: "魔法伤害", color: "#6ea8fe" },
+  { key: "physicalDamageToChampions", label: "物理伤害", color: "#e06c58" },
+  { key: "trueDemageToChampions", label: "真实伤害", color: "#e2e8f0" }
+] as const;
+</script>
 
 <script setup lang="ts">
 import { computed } from "vue";

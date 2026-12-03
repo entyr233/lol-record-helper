@@ -3,7 +3,7 @@
     <span class="header-brand"><span aria-hidden="true" class="header-brand-mark">L</span> 战绩助手</span>
     <nav class="header-nav" aria-label="主要页面">
       <button type="button" class="header-button" :class="{ 'header-button--active': route.name === 'summary' }"
-        :disabled="!currentArea || loggingIn" @click="goSelf">我的战绩</button>
+        :disabled="!currentArea || loggingIn" :title="!currentArea ? '请先选择大区' : undefined" @click="goSelf">我的战绩</button>
       <router-link class="header-button" :to="{ name: 'aram' }" title="海克斯大乱斗数据（ARAMGG）">海克斯数据</router-link>
     </nav>
     <form class="header-search" @submit.prevent="search">
@@ -51,7 +51,7 @@
                 placeholder="备注（回车保存）"
                 @input="noteDraft = ($event.target as HTMLInputElement).value"
                 @keydown.enter.prevent="saveNote(f)"
-                @keydown.esc="cancelNote"
+                @keydown.esc.stop.prevent="cancelNote($event)"
                 @blur="saveNote(f)"
               />
               <button v-else type="button" class="favorite-note-edit" title="编辑备注" aria-label="编辑备注" @click="startEditNote(f)">
@@ -87,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { areas, getAreaName } from "../const/areas";
 import { favoriteKey, useFavorites } from "../composables/useFavorites";
@@ -103,8 +103,12 @@ const LOGIN_PAGE_URL = "https://www.wegame.com.cn/home/";
 const route = useRoute();
 const router = useRouter();
 
+function readPreferredArea(): string {
+  return String(readStorage<string>("last-area", "") || readStorage<number>("area", 0) || "");
+}
+
 const selectedArea = ref<number | "">("");
-const preferredArea = ref(String(readStorage<string>("last-area", "") || readStorage<number>("area", 0) || ""));
+const preferredArea = ref(readPreferredArea());
 const keyword = ref("");
 const loggedIn = ref(false);
 const { pending: loggingIn, loginError, run, cancel } = useLoginAction();
@@ -152,11 +156,19 @@ const noteDraft = ref("");
 function startEditNote(entry: FavoriteEntry): void {
   noteEditingKey.value = favoriteKey(entry);
   noteDraft.value = entry.note || "";
+  void nextTick(() => {
+    favoritesDetails.value?.querySelector<HTMLInputElement>(".favorite-note-input")?.focus();
+  });
 }
 
-function cancelNote(): void {
+function cancelNote(event?: Event): void {
+  if (event instanceof KeyboardEvent && event.isComposing) return;
+  const row = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".favorite-row") ?? null;
   noteEditingKey.value = "";
   noteDraft.value = "";
+  void nextTick(() => {
+    row?.querySelector<HTMLElement>(".favorite-note-edit")?.focus();
+  });
 }
 
 function saveNote(entry: FavoriteEntry): void {
@@ -196,7 +208,10 @@ function closeFavorites(): void {
 }
 
 function openManager(): void {
+  const summary = favoritesDetails.value?.querySelector<HTMLElement>("summary") ?? null;
   closeFavorites();
+  // 收起 <details> 会隐藏内部按钮导致焦点丢失；先落焦到可见的 <summary>，弹窗关闭时即可稳定恢复。
+  summary?.focus();
   managerOpen.value = true;
 }
 
@@ -225,7 +240,14 @@ function removeFavorite(entry: FavoriteEntry): void {
 
 const currentArea = computed(() => preferredArea.value || String(route.params.area || ""));
 
+function syncPreferredArea(): void {
+  const stored = readPreferredArea();
+  if (stored) preferredArea.value = stored;
+  selectedArea.value = Number(route.params.area || preferredArea.value) || "";
+}
+
 onMounted(() => {
+  window.addEventListener("lol-tft:preferred-area-change", syncPreferredArea);
   // 登录状态以 cookie 为准。
   loggedIn.value = hasLoginState();
   // 记住过区服且登录态在 → 直接落地自己的战绩页（刷新后不再退回「请先选择区服」）
@@ -241,6 +263,10 @@ onMounted(() => {
   selectedArea.value = Number(preferredArea.value) || "";
 });
 
+onBeforeUnmount(() => {
+  window.removeEventListener("lol-tft:preferred-area-change", syncPreferredArea);
+});
+
 /** 只有用户主动选择大区时才更新个人常驻大区。 */
 function selectArea(event: Event): void {
   const area = (event.target as HTMLSelectElement).value;
@@ -252,6 +278,8 @@ function selectArea(event: Event): void {
 }
 
 watch(() => route.params.area, (value) => {
+  const stored = readPreferredArea();
+  if (stored) preferredArea.value = stored;
   selectedArea.value = Number(value || preferredArea.value) || "";
   loggedIn.value = hasLoginState();
 });

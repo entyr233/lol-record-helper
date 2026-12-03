@@ -35,6 +35,12 @@
           <option value="participation">按参团率</option>
         </select>
       </div>
+      <div v-if="currentMode === '伤害'" class="detail-damage-legend" role="list" aria-label="伤害类型图例">
+        <span v-for="item in DAMAGE_LEGEND" :key="item.label" class="detail-damage-legend-item" role="listitem">
+          <span class="detail-damage-swatch" :style="{ backgroundColor: item.color }" aria-hidden="true"></span>
+          {{ item.label }}
+        </span>
+      </div>
       <section v-for="team in teams" :key="team.teamId" class="detail-team" :class="team.resultClass">
         <header class="detail-team-head">
           <span class="team-state">{{ team.resultLabel }}</span>
@@ -65,7 +71,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import GameIcon from "./GameIcon.vue";
-import BattleDetailPlayer from "./BattleDetailPlayer.vue";
+import BattleDetailPlayer, { DAMAGE_LEGEND } from "./BattleDetailPlayer.vue";
 import { toErrorMessage } from "../api/errors";
 import type { PlayerDetail } from "../api/types";
 import { summarizePlayers } from "../utils/battlePlayers";

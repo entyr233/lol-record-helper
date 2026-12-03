@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defineComponent, ref } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
+import { createMemoryHistory, createRouter } from "vue-router";
+import FavoritesManager from "../src/components/FavoritesManager.vue";
 import SettingsPanel from "../src/components/SettingsPanel.vue";
 import { useFavorites } from "../src/composables/useFavorites";
 import { useRecentPlayers } from "../src/composables/useRecentPlayers";
@@ -9,8 +12,8 @@ function mockConfirm(): void {
   vi.spyOn(window, "confirm").mockReturnValue(true);
 }
 
-async function mountPanel() {
-  const wrapper = mount(SettingsPanel);
+async function mountPanel(options: { attachTo?: HTMLElement } = {}) {
+  const wrapper = mount(SettingsPanel, options.attachTo ? { attachTo: options.attachTo } : undefined);
   await flushPromises();
   return wrapper;
 }
@@ -22,6 +25,10 @@ beforeEach(() => {
   useRecentPlayers().clear();
   useSearchHistory().clear();
   vi.restoreAllMocks();
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
 });
 
 describe("SettingsPanel 设置与数据", () => {
@@ -75,6 +82,87 @@ describe("SettingsPanel 设置与数据", () => {
     const button = wrapper.findAll("button").find((item) => item.text() === "打开收藏管理");
     await button!.trigger("click");
     expect(wrapper.emitted("openFavorites")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("Tab/Shift+Tab 在设置弹窗内循环，关闭后恢复触发按钮焦点", async () => {
+    const opener = document.createElement("button");
+    opener.type = "button";
+    opener.textContent = "设置";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const wrapper = await mountPanel({ attachTo: document.body });
+    const closeBtn = wrapper.find<HTMLButtonElement>(".favorites-manager-close").element;
+    const diagnosticPre = wrapper.find<HTMLElement>(".settings-diagnostic").element;
+
+    expect(document.activeElement).toBe(closeBtn);
+
+    closeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(diagnosticPre);
+
+    diagnosticPre.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(closeBtn);
+
+    wrapper.unmount();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("从设置面板直接切换到收藏管理时焦点落入收藏管理，关闭后回到原设置按钮", async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/", name: "area", component: { template: "<div />" } },
+        { path: "/summary/:area/:accountType/:id", name: "summary", component: { template: "<div />" } }
+      ]
+    });
+    await router.push("/");
+    await router.isReady();
+
+    // 复刻 AppHeader 的兄弟顺序：FavoritesManager 在 SettingsPanel 之前
+    const Host = defineComponent({
+      components: { FavoritesManager, SettingsPanel },
+      setup() {
+        const managerOpen = ref(false);
+        const settingsOpen = ref(false);
+        function openFavoritesFromSettings() {
+          settingsOpen.value = false;
+          managerOpen.value = true;
+        }
+        return { managerOpen, settingsOpen, openFavoritesFromSettings };
+      },
+      template: `
+        <div>
+          <button type="button" class="open-settings" @click="settingsOpen = true">设置</button>
+          <FavoritesManager v-if="managerOpen" @close="managerOpen = false" />
+          <SettingsPanel v-if="settingsOpen" @close="settingsOpen = false" @open-favorites="openFavoritesFromSettings" />
+        </div>
+      `
+    });
+
+    const wrapper = mount(Host, { global: { plugins: [router] }, attachTo: document.body });
+    const settingsBtn = wrapper.find<HTMLButtonElement>(".open-settings").element;
+    settingsBtn.focus();
+    await wrapper.find(".open-settings").trigger("click");
+    await flushPromises();
+
+    expect(document.activeElement).toBe(wrapper.find(".settings-panel .favorites-manager-close").element);
+
+    const openFavBtn = wrapper.findAll("button").find((b) => b.text() === "打开收藏管理")!;
+    openFavBtn.element.focus();
+    await openFavBtn.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find(".settings-panel").exists()).toBe(false);
+    expect(wrapper.find(".favorites-manager").exists()).toBe(true);
+    expect(document.activeElement).toBe(wrapper.find(".favorites-manager .favorites-manager-close").element);
+
+    // 关闭收藏管理后，焦点应回到最初打开设置面板的按钮
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(wrapper.find(".favorites-manager").exists()).toBe(false);
+    expect(document.activeElement).toBe(settingsBtn);
+
     wrapper.unmount();
   });
 });

@@ -1,11 +1,35 @@
 <template>
   <div class="page page--landing">
-    <p class="page-title">{{ lastArea && hasLogin() ? "英雄联盟战绩查询" : "请先选择区服" }}</p>
+    <p class="page-title">{{ selectedArea && hasLogin() ? "英雄联盟战绩查询" : "请先选择区服" }}</p>
     <p class="landing-sub">选择大区后查看自己的战绩，或直接进入收藏和最近查看的玩家</p>
 
-    <div class="landing-actions">
-      <button type="button" class="landing-primary" :disabled="!lastArea" @click="goSelf">查看我的战绩</button>
-      <span v-if="!lastArea" class="landing-hint">先在顶部选择大区</span>
+    <div class="landing-area-picker">
+      <div class="landing-area-controls">
+        <select
+          v-model="selectedArea"
+          class="landing-area-select"
+          aria-label="选择游戏大区"
+          @change="chooseArea(selectedArea)"
+        >
+          <option value="" disabled>请选择大区</option>
+          <option v-for="area in areas" :key="area.value" :value="String(area.value)">{{ area.label }}</option>
+        </select>
+        <button type="button" class="landing-primary" :disabled="!selectedArea" @click="goSelf">查看我的战绩</button>
+      </div>
+      <div class="landing-area-quick" role="group" aria-label="常用大区">
+        <span class="landing-area-quick-label">常用大区：</span>
+        <button
+          v-for="item in QUICK_AREAS"
+          :key="item.value"
+          type="button"
+          class="landing-area-chip"
+          :class="{ 'landing-area-chip--cur': selectedArea === String(item.value) }"
+          :aria-pressed="selectedArea === String(item.value)"
+          @click="chooseArea(String(item.value))"
+        >
+          {{ item.label }}
+        </button>
+      </div>
     </div>
 
     <div v-if="favorites.length" class="landing-section">
@@ -42,8 +66,9 @@
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import StarIcon from "../components/StarIcon.vue";
-import { readStorage } from "../utils/storage";
-import { getAreaName } from "../const/areas";
+import { readStorage, writeStorage } from "../utils/storage";
+import { areas, getAreaName } from "../const/areas";
+import type { AreaOption } from "../const/areas";
 import { favoriteKey, useFavorites } from "../composables/useFavorites";
 import type { FavoriteEntry } from "../composables/useFavorites";
 import { recentPlayerKey, useRecentPlayers } from "../composables/useRecentPlayers";
@@ -51,8 +76,17 @@ import type { RecentPlayer } from "../composables/useRecentPlayers";
 import { getSelfUinFromCookie, hasLoginState } from "../utils/wegameLogin";
 import { useSearchHistory } from "../composables/useSearchHistory";
 
+const QUICK_AREAS: AreaOption[] = [
+  { label: "艾欧尼亚", value: 1 },
+  { label: "祖安", value: 3 },
+  { label: "德玛西亚", value: 6 },
+  { label: "黑色玫瑰", value: 14 },
+  { label: "均衡教派", value: 19 },
+  { label: "男爵领域", value: 30 }
+];
+
 const router = useRouter();
-const lastArea = ref(readStorage<string>("last-area", ""));
+const selectedArea = ref(String(readStorage<string>("last-area", "") || readStorage<number>("area", 0) || ""));
 const { favorites } = useFavorites();
 const { recentPlayers } = useRecentPlayers();
 const { historyNames: recentSearches } = useSearchHistory();
@@ -63,19 +97,30 @@ const recentNames = computed(() => {
   return recentSearches.value.filter((name) => !favoriteNames.has(name));
 });
 
-
 function hasLogin(): boolean {
   return Boolean(getSelfUinFromCookie()) && hasLoginState();
 }
 
+function chooseArea(area: string): void {
+  const normalized = area.trim();
+  if (!normalized) return;
+  selectedArea.value = normalized;
+  writeStorage("area", Number(normalized));
+  writeStorage("last-area", normalized);
+  window.dispatchEvent(new Event("lol-tft:preferred-area-change"));
+}
+
 function goSelf(): void {
-  if (!lastArea.value) return;
+  const area = selectedArea.value;
+  if (!area) return;
+  writeStorage("area", Number(area));
+  writeStorage("last-area", area);
   const cookieUin = getSelfUinFromCookie();
-  if (lastArea.value && cookieUin) {
-    void router.push({ name: "summary", params: { area: lastArea.value, accountType: "1", id: cookieUin } });
+  if (cookieUin) {
+    void router.push({ name: "summary", params: { area, accountType: "1", id: cookieUin } });
     return;
   }
-  void router.push({ name: "area", params: { area: lastArea.value } });
+  void router.push({ name: "area", params: { area } });
 }
 
 function openFavorite(f: FavoriteEntry): void {

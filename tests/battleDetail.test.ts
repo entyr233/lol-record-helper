@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
 import BattleDetailView from "../src/components/BattleDetail.vue";
+import { DAMAGE_LEGEND } from "../src/components/BattleDetailPlayer.vue";
 import { ApiError } from "../src/api/errors";
 import { lolBattleApi } from "../src/api/client";
 import { fetchMlolBattleDetail } from "../src/api/mlolDetail";
@@ -437,5 +438,36 @@ describe("BattleDetail 摘要身份一致", () => {
     expect(labels).toEqual(["概要", "伤害", "技能"]);
     expect(wrapper.find(".mode-button.active").text()).toBe("概要");
     expect(wrapper.text()).not.toContain("本场无强化记录");
+  });
+
+  it("伤害页签展示四色伤害图例，概要与技能页签不展示", async () => {
+    getBattleDetailMock.mockResolvedValue(makeResponse("openid-blue"));
+    const wrapper = await mountDetail();
+
+    // 默认概要页签不展示图例
+    expect(wrapper.find(".detail-damage-legend").exists()).toBe(false);
+
+    // 切换到伤害页签后展示完整 4 项图例与色块
+    const damageTab = wrapper.findAll(".mode-button").find((tab) => tab.text() === "伤害")!;
+    await damageTab.trigger("click");
+    const legend = wrapper.get(".detail-damage-legend");
+    expect(legend.attributes("role")).toBe("list");
+    expect(legend.attributes("aria-label")).toBe("伤害类型图例");
+    const items = legend.findAll(".detail-damage-legend-item");
+    expect(items.map((item) => item.text().trim())).toEqual(DAMAGE_LEGEND.map((item) => item.label));
+    expect(items.map((item) => item.attributes("role"))).toEqual(["listitem", "listitem", "listitem", "listitem"]);
+    const swatches = legend.findAll(".detail-damage-swatch");
+    expect(swatches.map((swatch) => (swatch.element as HTMLElement).style.backgroundColor)).toEqual([
+      "rgb(217, 164, 65)",
+      "rgb(110, 168, 254)",
+      "rgb(224, 108, 88)",
+      "rgb(226, 232, 240)"
+    ]);
+
+    // 切换到技能页签后图例隐藏
+    const skillTab = wrapper.findAll(".mode-button").find((tab) => tab.text() === "技能")!;
+    await skillTab.trigger("click");
+    expect(wrapper.find(".detail-damage-legend").exists()).toBe(false);
+    wrapper.unmount();
   });
 });

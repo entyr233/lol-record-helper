@@ -38,10 +38,56 @@ beforeEach(() => {
 afterEach(() => wrapper?.unmount());
 
 describe("绑定大区入口", () => {
-  it("未选择大区时禁用个人战绩入口，显示选择提示", async () => {
+  it("未选择大区时禁用个人战绩入口，并展示内置大区选择与常用大区快捷按钮", async () => {
     await render();
     expect(wrapper!.get(".landing-primary").attributes("disabled")).toBeDefined();
-    expect(wrapper!.text()).toContain("先在顶部选择大区");
+    expect((wrapper!.get(".landing-area-select").element as HTMLSelectElement).value).toBe("");
+    expect(wrapper!.text()).toContain("请选择大区");
+    const quickChips = wrapper!.findAll(".landing-area-chip");
+    expect(quickChips.length).toBeGreaterThanOrEqual(5);
+    expect(quickChips.every((chip) => chip.attributes("aria-pressed") === "false")).toBe(true);
+  });
+
+  it("通过内置下拉框选择大区后立即启用入口、写入存储并可跳转", async () => {
+    const router = await render();
+    await wrapper!.get(".landing-area-select").setValue("14");
+    await flushPromises();
+
+    expect(wrapper!.get(".landing-primary").attributes("disabled")).toBeUndefined();
+    expect(localStorage.getItem("lol_tft:area")).toBe("14");
+    expect(localStorage.getItem("lol_tft:last-area")).toBe('"14"');
+    const roseChip = wrapper!.findAll(".landing-area-chip").find((c) => c.text() === "黑色玫瑰");
+    expect(roseChip?.classes()).toContain("landing-area-chip--cur");
+    expect(roseChip?.attributes("aria-pressed")).toBe("true");
+
+    await wrapper!.get(".landing-primary").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("area");
+    expect(router.currentRoute.value.params).toMatchObject({ area: "14" });
+  });
+
+  it("点击常用大区快捷按钮立即同步下拉框、写入存储，并按登录态进入个人战绩", async () => {
+    vi.mocked(getSelfUinFromCookie).mockReturnValue("10001");
+    vi.mocked(hasLoginState).mockReturnValue(true);
+    const router = await render();
+
+    const ioniaChip = wrapper!.findAll(".landing-area-chip").find((c) => c.text() === "艾欧尼亚");
+    expect(ioniaChip).toBeTruthy();
+    await ioniaChip!.trigger("click");
+    await flushPromises();
+
+    expect(ioniaChip!.classes()).toContain("landing-area-chip--cur");
+    expect(ioniaChip!.attributes("aria-pressed")).toBe("true");
+    expect((wrapper!.get(".landing-area-select").element as HTMLSelectElement).value).toBe("1");
+    expect(localStorage.getItem("lol_tft:area")).toBe("1");
+    expect(localStorage.getItem("lol_tft:last-area")).toBe('"1"');
+    expect(wrapper!.get(".page-title").text()).toBe("英雄联盟战绩查询");
+    expect(wrapper!.get(".landing-primary").attributes("disabled")).toBeUndefined();
+
+    await wrapper!.get(".landing-primary").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("summary");
+    expect(router.currentRoute.value.params).toMatchObject({ area: "1", accountType: "1", id: "10001" });
   });
 
   it.each([true, false])("保存大区后根据 cookie 账号跳转（cookie=%s）", async (loggedIn) => {
@@ -50,6 +96,7 @@ describe("绑定大区入口", () => {
     vi.mocked(hasLoginState).mockReturnValue(loggedIn);
     const router = await render();
     expect(wrapper!.get(".page-title").text()).toBe(loggedIn ? "英雄联盟战绩查询" : "请先选择区服");
+    expect((wrapper!.get(".landing-area-select").element as HTMLSelectElement).value).toBe("3");
     await wrapper!.get(".landing-primary").trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.name).toBe(loggedIn ? "summary" : "area");

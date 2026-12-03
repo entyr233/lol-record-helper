@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import FavoritesManager from "../src/components/FavoritesManager.vue";
@@ -14,11 +14,14 @@ function createTestRouter() {
   });
 }
 
-async function mountManager() {
+async function mountManager(options: { attachTo?: HTMLElement } = {}) {
   const router = createTestRouter();
   await router.push("/");
   await router.isReady();
-  const wrapper = mount(FavoritesManager, { global: { plugins: [router] } });
+  const wrapper = mount(FavoritesManager, {
+    global: { plugins: [router] },
+    ...(options.attachTo ? { attachTo: options.attachTo } : {})
+  });
   await flushPromises();
   return wrapper;
 }
@@ -26,6 +29,10 @@ async function mountManager() {
 beforeEach(() => {
   localStorage.clear();
   useFavorites().clear();
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
 });
 
 describe("FavoritesManager 收藏管理", () => {
@@ -90,6 +97,119 @@ describe("FavoritesManager 收藏管理", () => {
 
     await wrapper.find(".favorites-manager-close").trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
+
+    wrapper.unmount();
+  });
+
+  it("行内编辑按 Escape 只取消编辑并恢复焦点，不关闭对话框", async () => {
+    const { toggle, setGroup } = useFavorites();
+    toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
+    setGroup([favoriteKey({ area: 1, accountType: "2", id: "10" })], "车队");
+
+    const wrapper = await mountManager({ attachTo: document.body });
+
+    // 1. 重命名分组行内输入按 Esc
+    const renameButton = wrapper.findAll(".favorites-manager-group-head button").find((b) => b.text() === "重命名");
+    await renameButton!.trigger("click");
+    await flushPromises();
+    const renameInput = wrapper.find(".favorites-manager-inline-input");
+    expect(document.activeElement).toBe(renameInput.element);
+    await renameInput.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.find(".favorites-manager-inline-input").exists()).toBe(false);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect((document.activeElement as HTMLElement | null)?.textContent).toBe("重命名");
+
+    // 2. 设置分组行内输入按 Esc
+    const groupButton = wrapper.findAll(".favorites-manager-row button").find((b) => b.text() === "分组");
+    await groupButton!.trigger("click");
+    await flushPromises();
+    const groupInput = wrapper.find(".favorites-manager-inline-input");
+    expect(document.activeElement).toBe(groupInput.element);
+    await groupInput.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.find(".favorites-manager-inline-input").exists()).toBe(false);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect((document.activeElement as HTMLElement | null)?.textContent).toBe("分组");
+
+    // 3. 备注行内输入按 Esc
+    const noteButton = wrapper.findAll(".favorites-manager-row button").find((b) => b.text() === "备注");
+    await noteButton!.trigger("click");
+    await flushPromises();
+    const noteInput = wrapper.find(".favorites-manager-inline-input");
+    expect(document.activeElement).toBe(noteInput.element);
+    await noteInput.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.find(".favorites-manager-inline-input").exists()).toBe(false);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect((document.activeElement as HTMLElement | null)?.textContent).toBe("备注");
+
+    // 4. 退出行内编辑后再按 Esc 正常关闭弹窗
+    await wrapper.find("section.favorites-manager").trigger("keydown", { key: "Escape" });
+    expect(wrapper.emitted("close")).toHaveLength(1);
+
+    wrapper.unmount();
+  });
+
+  it("Tab/Shift+Tab 在对话框内循环，并跳过隐藏与禁用控件，关闭时恢复原焦点", async () => {
+    const opener = document.createElement("button");
+    opener.type = "button";
+    opener.textContent = "打开收藏";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const wrapper = await mountManager({ attachTo: document.body });
+    const closeBtn = wrapper.find<HTMLButtonElement>(".favorites-manager-close").element;
+    // 空收藏状态下底部的全选/删除选中/清空全部均为 disabled，最后一个可聚焦控件是导入方式下拉框
+    const selects = wrapper.findAll<HTMLSelectElement>(".favorites-manager-select");
+    const lastFocusable = selects[selects.length - 1].element;
+
+    expect(document.activeElement).toBe(closeBtn);
+
+    // 首位按 Shift+Tab 回到末位
+    closeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(lastFocusable);
+
+    // 末位按 Tab 回到首位（不会逃到 opener 或 hidden file input）
+    lastFocusable.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(closeBtn);
+
+    wrapper.unmount();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("动态控件变化时（行内输入、折叠分组、禁用排序按钮）焦点列表实时更新", async () => {
+    const { toggle, setGroup } = useFavorites();
+    toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
+    setGroup([favoriteKey({ area: 1, accountType: "2", id: "10" })], "车队");
+
+    const wrapper = await mountManager({ attachTo: document.body });
+    const dialog = wrapper.find<HTMLElement>("section.favorites-manager").element;
+
+    // 默认手动顺序下，行内 ↑/↓ 按钮可用；切到按最近查看排序后变为 disabled
+    await wrapper.find(".favorites-manager-select").setValue("recent");
+    await flushPromises();
+    const disabledArrows = wrapper.findAll<HTMLButtonElement>(".favorites-manager-row-action")
+      .filter((b) => b.text() === "↑" || b.text() === "↓");
+    expect(disabledArrows.every((b) => b.element.disabled)).toBe(true);
+
+    // 折叠分组后（v-show=false），组内行按钮不可聚焦
+    await wrapper.find(".favorites-manager-group-toggle").trigger("click");
+    await flushPromises();
+    const { getFocusableElements } = await import("../src/composables/useDialogFocus");
+    const collapsedFocusables = getFocusableElements(dialog);
+    expect(collapsedFocusables.some((el) => el.classList.contains("favorites-manager-row-action"))).toBe(false);
+    expect(collapsedFocusables.some((el) => el.classList.contains("favorites-manager-file"))).toBe(false);
+
+    // 展开分组并开启行内备注编辑：行内输入框加入可聚焦列表，原禁用箭头不在列表中
+    await wrapper.find(".favorites-manager-group-toggle").trigger("click");
+    await flushPromises();
+    const noteBtn = wrapper.findAll(".favorites-manager-row button").find((b) => b.text() === "备注")!;
+    await noteBtn.trigger("click");
+    await flushPromises();
+    const editingFocusables = getFocusableElements(dialog);
+    expect(editingFocusables.some((el) => el.classList.contains("favorites-manager-inline-input"))).toBe(true);
+    expect(editingFocusables.some((el) => disabledArrows.some((d) => d.element === el))).toBe(false);
 
     wrapper.unmount();
   });

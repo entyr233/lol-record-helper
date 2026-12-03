@@ -293,8 +293,13 @@ button {
   font-family: inherit;
 }
 .favorite-remove {
+  display: inline-flex;
   flex: none;
-  padding: 4px 8px;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 4px 6px;
   color: var(--text-muted);
   font-size: 14px;
   border-radius: 4px;
@@ -329,7 +334,12 @@ button {
   white-space: nowrap;
 }
 .favorite-note-edit {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
   padding: 4px 6px;
   color: var(--text-muted);
   font-size: 12px;
@@ -419,6 +429,7 @@ button {
   font-family: inherit;
 }
 .summary-refresh {
+  flex: none;
   padding: 6px 14px;
   color: var(--accent);
   background-color: #242c37;
@@ -426,6 +437,7 @@ button {
   border-radius: 14px;
   font-size: 12px;
   font-family: inherit;
+  white-space: nowrap;
 }
 .summary-refresh:hover:not(:disabled) {
   background-color: rgba(181, 151, 88, 0.16);
@@ -698,7 +710,7 @@ button {
   font-size: 12px;
 }
 .count-win {
-  color: #09a95b;
+  color: var(--win);
 }
 .count-win::after {
   content: "(胜)";
@@ -707,7 +719,7 @@ button {
   font-size: 12px;
 }
 .count-lose {
-  color: #d77575;
+  color: var(--loss);
 }
 .count-lose::after {
   content: "(败)";
@@ -1027,7 +1039,8 @@ button {
 .detail-team {
   margin-bottom: 12px;
   border-radius: 6px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .detail-team.win {
   background-color: #1d2d38;
@@ -1040,6 +1053,8 @@ button {
 }
 
 .detail-team-head {
+  position: sticky;
+  left: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1101,15 +1116,16 @@ button {
 }
 .dp-stat {
   display: flex;
-  flex: none;
+  flex: 0 1 108px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  min-width: 108px;
+  min-width: 84px;
 }
 .dp-stat--kda {
-  min-width: 122px;
+  flex-basis: 122px;
+  min-width: 104px;
 }
 .stat-value {
   color: var(--text-primary);
@@ -1128,10 +1144,6 @@ button {
   color: var(--text-muted);
   font-family: inherit;
   font-size: 12px;
-}
-.dp-summoner {
-  flex: 0 1 190px;
-  min-width: 140px;
 }
 
 /* 伤害四行柱状 / 技能三行数据需要更高行距，否则相邻行重叠 */
@@ -1192,16 +1204,18 @@ button {
   overflow: hidden;
 }
 .dp-summoner {
-  flex: none;
-  width: 150px;
+  flex: 0 1 160px;
+  min-width: 100px;
   overflow: hidden;
 }
 .dp-name {
   display: block;
   max-width: 100%;
+  min-height: 24px;
   overflow: hidden;
   color: #ffffff;
   font-size: 13px;
+  line-height: 24px;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1211,6 +1225,7 @@ button {
 }
 .dp-tags {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
 }
 .tag {
@@ -1223,7 +1238,7 @@ button {
 }
 .tag--tier {
   background-color: var(--accent);
-  color: #ffffff;
+  color: #111;
 }
 .tag--team {
   background-color: #00b3ff;
@@ -1245,11 +1260,9 @@ button {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 4px;
-  padding: 0 8px;
-}
-.dp-damage {
   gap: 2px;
+  min-width: 0;
+  padding: 0 8px;
 }
 .dp-items {
   display: flex;
@@ -1266,14 +1279,16 @@ button {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 14px;
-  padding: 0 10px;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 8px;
 }
 .cast {
   position: relative;
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 .cast .game-icon {
   width: 28px;
@@ -1282,10 +1297,15 @@ button {
   overflow: hidden;
 }
 .cast-key {
+  position: absolute;
+  bottom: -1px;
+  left: -1px;
   padding: 0 3px;
   background-color: #000000;
+  color: var(--text-primary);
   border-radius: 2px;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.25;
 }
 .cast-count {
   color: #cfd6df;
@@ -1299,6 +1319,7 @@ button {
 .dp-score {
   flex: none;
   width: 52px;
+  margin-left: auto;
   color: var(--accent);
   font-family: inherit;
   font-size: 18px;
@@ -1472,9 +1493,13 @@ button {
 }
 
 .dp-rank-inline {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   color: #e6c37a;
   font-family: inherit;
   font-size: 12px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1498,7 +1523,12 @@ button {
   border-radius: 12px;
 }
 .search-history-chip .chip-main {
-  padding: 3px 4px 3px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 3px 6px 3px 10px;
   color: var(--text-muted);
   font-size: 12px;
   font-family: inherit;
@@ -1509,7 +1539,12 @@ button {
   color: #e6c37a;
 }
 .chip-del {
-  padding: 3px 8px 3px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 3px 6px;
   color: var(--text-muted);
   font-size: 12px;
 }
@@ -1529,8 +1564,11 @@ button {
   color: #ff6b6b;
 }
 .copy-name {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
   margin-left: 8px;
-  padding: 1px 8px;
+  padding: 3px 10px;
   background-color: transparent;
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
@@ -1545,7 +1583,7 @@ button {
 
 .stat-sub--kda.well { color: #e6c37a; }
 .stat-sub--kda.normal { color: var(--text-muted); }
-.stat-sub--kda.bad { color: #7d8794; }
+.stat-sub--kda.bad { color: var(--text-muted); }
 
 /* ---------- 近期表现总览 ---------- */
 .recent-kpis {
@@ -1805,17 +1843,17 @@ button {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   margin: 8px 0;
 }
-/* 色块：18×6 的视觉细条 + 20×18 的透明热区（按钮本体无背景） */
+/* 色块：18×6 的视觉细条 + 24×24 的透明热区（按钮本体无背景） */
 .strip-block {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   background: none;
   border-radius: 3px;
@@ -1951,6 +1989,63 @@ button {
   align-items: center;
   gap: 12px;
 }
+.landing-area-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+}
+.landing-area-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.landing-area-select {
+  min-height: 40px;
+  min-width: 180px;
+  padding: 0 12px;
+  color: var(--text-primary);
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  font: inherit;
+}
+.landing-area-select option {
+  color: var(--text-primary);
+  background-color: #11161c;
+}
+.landing-area-select:focus-visible {
+  border-color: var(--accent);
+}
+.landing-area-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.landing-area-quick-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.landing-area-chip {
+  min-height: 30px;
+  padding: 4px 12px;
+  color: var(--text-primary);
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.landing-area-chip:hover {
+  border-color: rgba(200, 170, 110, 0.55);
+  background-color: var(--bg-hover);
+}
+.landing-area-chip--cur {
+  border-color: var(--accent);
+  color: #e6c37a;
+  background-color: rgba(200, 170, 110, 0.14);
+}
 .landing-primary {
   padding: 10px 26px;
   background-color: rgba(181, 151, 88, 0.2);
@@ -2008,9 +2103,18 @@ button {
   font-family: inherit;
 }
 .fav-star {
-  padding: 2px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px;
   color: var(--text-muted);
+  border-radius: 4px;
   font-size: 15px;
+}
+.fav-star:hover {
+  background-color: rgba(255, 255, 255, 0.06);
 }
 .fav-star--on {
   color: #e6c37a;
@@ -2038,6 +2142,89 @@ button {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
+}
+.detail-damage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.detail-damage-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.detail-damage-swatch {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+/* ---------- 中等桌面：收紧侧栏与十人详情列宽，避免 1200–1360px 裁切 ---------- */
+@media (max-width: 1400px) {
+  .battle-list-side {
+    flex-basis: 280px;
+    width: 280px;
+  }
+  .detail-player {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .dp-summoner {
+    flex: 0 1 148px;
+    min-width: 100px;
+  }
+  .dp-stat {
+    flex: 0 1 96px;
+    min-width: 76px;
+  }
+  .dp-stat--kda {
+    flex-basis: 116px;
+    min-width: 102px;
+  }
+  .stat-value {
+    font-size: 16px;
+  }
+  .dp-items {
+    gap: 2px;
+  }
+  .dp-items .game-icon {
+    width: 22px;
+    height: 22px;
+  }
+  .dp-casts {
+    gap: 8px;
+    padding: 0 4px;
+  }
+  .cast .game-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .dp-score {
+    width: 46px;
+    font-size: 16px;
+  }
+}
+
+/* ---------- 对局列表与详情：低于 1200px 切为单列，保证十人行完整展示 ---------- */
+@media (max-width: 1199px) {
+  .battle-list-body {
+    flex-direction: column;
+  }
+  .battle-list-side {
+    flex-basis: auto;
+    width: auto;
+    max-height: none;
+  }
+  .battle-list-detail {
+    min-width: 0;
+  }
 }
 
 /* ---------- 窄窗口：单列 + 详情后置 ---------- */
@@ -2083,31 +2270,9 @@ button {
     flex-wrap: wrap;
     row-gap: 6px;
   }
-  .battle-list-body {
-    flex-direction: column;
-  }
-  .battle-list-side {
-    width: auto !important;
-    max-height: none !important;
-    flex-basis: auto;
-  }
-  .battle-list-detail {
-    min-width: 0 !important;
-  }
   .detail-player {
     min-height: 72px;
     padding: 6px 10px;
-    gap: 10px;
-  }
-  .dp-stat {
-    min-width: 84px;
-  }
-  .dp-stat--kda {
-    min-width: 96px;
-  }
-  .dp-items .game-icon {
-    width: 22px;
-    height: 22px;
   }
 }
 
@@ -2153,10 +2318,10 @@ button {
   font-weight: 700;
 }
 .detail-summary-result--win {
-  color: #09a95b;
+  color: var(--win);
 }
 .detail-summary-result--lose {
-  color: #db4c4c;
+  color: var(--loss);
 }
 .detail-summary-result--remake {
   color: var(--text-primary);
@@ -2629,6 +2794,63 @@ summary:focus-visible,
     max-height: 420px;
   }
 }
+@media (max-width: 760px) {
+  .aram-controls-right {
+    flex: 1 1 100%;
+    width: 100%;
+    margin-left: 0;
+  }
+  .aram-search {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+  .aram-controls-right .summary-updated {
+    flex: none;
+    white-space: nowrap;
+  }
+  .aram-row {
+    grid-template-columns: 22px 32px 76px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 4px 8px;
+    min-height: 44px;
+    padding: 8px;
+    border-bottom: 1px solid rgba(48, 62, 80, 0.45);
+  }
+  .aram-rank {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .aram-icon {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    width: 32px;
+    height: 32px;
+  }
+  .aram-name {
+    grid-column: 3 / 5;
+    grid-row: 1;
+  }
+  .aram-tier {
+    grid-column: 5;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .aram-value {
+    grid-column: 3;
+    grid-row: 2;
+    text-align: left;
+  }
+  .aram-value::before {
+    content: "胜率 ";
+    color: var(--text-muted);
+  }
+  .aram-value + .aram-value {
+    grid-column: 4;
+  }
+  .aram-value + .aram-value::before {
+    content: "选取 ";
+  }
+}
 
 
 .aram-key-session {
@@ -2778,6 +3000,11 @@ summary:focus-visible,
   cursor: not-allowed;
 }
 .favorites-manager-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
   padding: 3px 6px;
 }
 .favorites-manager-danger {
@@ -2904,8 +3131,13 @@ summary:focus-visible,
   white-space: nowrap;
 }
 .favorites-manager-row-action {
+  display: inline-flex;
   flex: none;
-  padding: 3px 5px;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 3px 6px;
   color: var(--text-muted);
   font-size: 12px;
   border-radius: 3px;
@@ -3084,6 +3316,16 @@ summary:focus-visible,
   }
   .favorites-manager-tip {
     display: none;
+  }
+  .favorites-manager-row-action,
+  .fav-star,
+  .copy-name,
+  .chip-del {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .landing-area-chip {
+    min-height: 34px;
   }
 }
 

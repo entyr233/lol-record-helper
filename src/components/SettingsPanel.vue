@@ -1,11 +1,11 @@
 <template>
   <div class="favorites-manager-backdrop" role="presentation" @click.self="close">
     <section
+      ref="dialogRef"
       class="favorites-manager settings-panel"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-panel-title"
-      @keydown.esc.stop="close"
     >
       <div class="favorites-manager-head">
         <div>
@@ -65,11 +65,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { clearAramggApiKey, clearAramggCache, hasAramggApiKey, isAramggApiKeySessionOnly } from "../api/aramgg";
 import { clearStaticDataCache } from "../api/staticData";
 import { clearBattleFeedCache } from "../composables/useBattleFeed";
 import { clearBattleDetailCache } from "../composables/useBattleDetail";
+import { useDialogFocus } from "../composables/useDialogFocus";
 import { useFavorites } from "../composables/useFavorites";
 import { useRecentPlayers } from "../composables/useRecentPlayers";
 import { useSearchHistory } from "../composables/useSearchHistory";
@@ -94,6 +95,7 @@ interface SettingsCategory {
 
 const emit = defineEmits<{ close: []; openFavorites: [] }>();
 const version = __APP_VERSION__;
+const dialogRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);
 const notice = ref("");
 const inventoryVersion = ref(0);
@@ -226,16 +228,9 @@ async function copyDiagnostics(): Promise<void> {
   }
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === "Escape") close();
-}
-
-onMounted(() => {
-  void nextTick(() => closeRef.value?.focus());
-  window.addEventListener("keydown", onKeydown);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKeydown);
+useDialogFocus({
+  dialogRef,
+  initialFocusRef: closeRef,
+  onClose: close
 });
 </script>

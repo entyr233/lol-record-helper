@@ -1,11 +1,11 @@
 <template>
   <div class="favorites-manager-backdrop" role="presentation" @click.self="close">
     <section
+      ref="dialogRef"
       class="favorites-manager"
       role="dialog"
       aria-modal="true"
       aria-labelledby="favorites-manager-title"
-      @keydown.esc.stop="close"
     >
       <div class="favorites-manager-head">
         <div>
@@ -33,7 +33,7 @@
           <option value="merge">合并</option>
           <option value="replace">覆盖</option>
         </select>
-        <input ref="fileInput" type="file" accept="application/json,.json" class="favorites-manager-file" @change="onFileChange" />
+        <input ref="fileInput" type="file" accept="application/json,.json" class="favorites-manager-file" hidden tabindex="-1" @change="onFileChange" />
       </div>
 
       <p v-if="notice" class="favorites-manager-notice" role="status">{{ notice }}</p>
@@ -61,14 +61,14 @@
                   class="favorites-manager-inline-input"
                   :aria-label="'重命名分组 ' + group.label"
                   placeholder="新分组名"
-                  @keydown.enter.prevent="saveRenameGroup"
-                  @keydown.esc="cancelRenameGroup"
+                  @keydown.enter.prevent="saveRenameGroup($event)"
+                  @keydown.esc.stop.prevent="cancelRenameGroup($event)"
                 />
-                <button type="button" class="favorites-manager-mini" @click="saveRenameGroup">保存</button>
-                <button type="button" class="favorites-manager-mini" @click="cancelRenameGroup">取消</button>
+                <button type="button" class="favorites-manager-mini" @click="saveRenameGroup($event)">保存</button>
+                <button type="button" class="favorites-manager-mini" @click="cancelRenameGroup($event)">取消</button>
               </template>
               <template v-else>
-                <button type="button" class="favorites-manager-mini" @click="startRenameGroup(group.key)">重命名</button>
+                <button type="button" class="favorites-manager-mini" data-inline-trigger="rename-group" @click="startRenameGroup(group.key)">重命名</button>
                 <button type="button" class="favorites-manager-mini" @click="removeGroup(group.key)">解散分组</button>
               </template>
             </template>
@@ -118,11 +118,11 @@
                   class="favorites-manager-inline-input"
                   :aria-label="'设置 ' + entry.name + ' 的分组'"
                   placeholder="分组名"
-                  @keydown.enter.prevent="saveGroup(entry)"
-                  @keydown.esc="cancelGroupEdit"
+                  @keydown.enter.prevent="saveGroup(entry, $event)"
+                  @keydown.esc.stop.prevent="cancelGroupEdit($event)"
                 />
-                <button type="button" class="favorites-manager-mini" @click="saveGroup(entry)">保存</button>
-                <button type="button" class="favorites-manager-mini" @click="cancelGroupEdit">取消</button>
+                <button type="button" class="favorites-manager-mini" @click="saveGroup(entry, $event)">保存</button>
+                <button type="button" class="favorites-manager-mini" @click="cancelGroupEdit($event)">取消</button>
               </template>
               <template v-else-if="editingNoteKey === favoriteKey(entry)">
                 <input
@@ -131,15 +131,15 @@
                   :aria-label="'备注 ' + entry.name"
                   placeholder="备注"
                   maxlength="80"
-                  @keydown.enter.prevent="saveNote(entry)"
-                  @keydown.esc="cancelNoteEdit"
+                  @keydown.enter.prevent="saveNote(entry, $event)"
+                  @keydown.esc.stop.prevent="cancelNoteEdit($event)"
                 />
-                <button type="button" class="favorites-manager-mini" @click="saveNote(entry)">保存</button>
-                <button type="button" class="favorites-manager-mini" @click="cancelNoteEdit">取消</button>
+                <button type="button" class="favorites-manager-mini" @click="saveNote(entry, $event)">保存</button>
+                <button type="button" class="favorites-manager-mini" @click="cancelNoteEdit($event)">取消</button>
               </template>
               <template v-else>
-                <button type="button" class="favorites-manager-row-action" title="设置分组" @click="startGroupEdit(entry)">分组</button>
-                <button type="button" class="favorites-manager-row-action" title="编辑备注" @click="startNoteEdit(entry)">备注</button>
+                <button type="button" class="favorites-manager-row-action" title="设置分组" data-inline-trigger="edit-group" @click="startGroupEdit(entry)">分组</button>
+                <button type="button" class="favorites-manager-row-action" title="编辑备注" data-inline-trigger="edit-note" @click="startNoteEdit(entry)">备注</button>
                 <button type="button" class="favorites-manager-row-action" :title="entry.pinned ? '取消置顶' : '置顶'" @click="togglePinned(entry)">
                   {{ entry.pinned ? "取消置顶" : "置顶" }}
                 </button>
@@ -179,15 +179,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import StarIcon from "./StarIcon.vue";
 import { getAreaName } from "../const/areas";
+import { useDialogFocus } from "../composables/useDialogFocus";
 import {
   MAX_FAVORITES,
   favoriteKey,
   useFavorites
-} from "../composables/useFavorites";import type { FavoriteEntry, FavoriteImportMode } from "../composables/useFavorites";
+} from "../composables/useFavorites";
+import type { FavoriteEntry, FavoriteImportMode } from "../composables/useFavorites";
 import { readStorage, writeStorage } from "../utils/storage";
 
 type SortMode = "manual" | "recent" | "name" | "area" | "level";
@@ -202,6 +204,7 @@ const emit = defineEmits<{ close: [] }>();
 const router = useRouter();
 const { favorites, remove, update, setGroup, renameGroup, deleteGroup, move, clear, exportData, importData } = useFavorites();
 
+const dialogRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const query = ref("");
@@ -376,39 +379,68 @@ function clearAll(): void {
   setNotice("已清空全部收藏");
 }
 
+function focusInlineInput(): void {
+  void nextTick(() => {
+    dialogRef.value?.querySelector<HTMLInputElement>(".favorites-manager-inline-input")?.focus();
+  });
+}
+
+function restoreInlineFocus(host: HTMLElement | null, trigger: string): void {
+  void nextTick(() => {
+    const target = host?.isConnected
+      ? host.querySelector<HTMLElement>(`[data-inline-trigger="${trigger}"]`)
+      : null;
+    (target ?? closeRef.value)?.focus();
+  });
+}
+
 function startGroupEdit(entry: FavoriteEntry): void {
   editingGroupKey.value = favoriteKey(entry);
   groupDraft.value = entry.group || "";
   editingNoteKey.value = "";
+  renamingGroup.value = "";
+  focusInlineInput();
 }
 
-function saveGroup(entry: FavoriteEntry): void {
+function saveGroup(entry: FavoriteEntry, event?: Event): void {
+  const host = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".favorites-manager-row") ?? null;
   setGroup([favoriteKey(entry)], groupDraft.value);
   ensureGroupOrder();
   editingGroupKey.value = "";
   setNotice(`已更新分组：${entry.name}`);
+  restoreInlineFocus(host, "edit-group");
 }
 
-function cancelGroupEdit(): void {
+function cancelGroupEdit(event?: Event): void {
+  if (event instanceof KeyboardEvent && event.isComposing) return;
+  const host = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".favorites-manager-row") ?? null;
   editingGroupKey.value = "";
   groupDraft.value = "";
+  restoreInlineFocus(host, "edit-group");
 }
 
 function startNoteEdit(entry: FavoriteEntry): void {
   editingNoteKey.value = favoriteKey(entry);
   noteDraft.value = entry.note || "";
   editingGroupKey.value = "";
+  renamingGroup.value = "";
+  focusInlineInput();
 }
 
-function saveNote(entry: FavoriteEntry): void {
+function saveNote(entry: FavoriteEntry, event?: Event): void {
+  const host = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".favorites-manager-row") ?? null;
   update(favoriteKey(entry), { note: noteDraft.value });
   editingNoteKey.value = "";
   setNotice(`已更新备注：${entry.name}`);
+  restoreInlineFocus(host, "edit-note");
 }
 
-function cancelNoteEdit(): void {
+function cancelNoteEdit(event?: Event): void {
+  if (event instanceof KeyboardEvent && event.isComposing) return;
+  const host = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".favorites-manager-row") ?? null;
   editingNoteKey.value = "";
   noteDraft.value = "";
+  restoreInlineFocus(host, "edit-note");
 }
 
 function togglePinned(entry: FavoriteEntry): void {
@@ -418,11 +450,15 @@ function togglePinned(entry: FavoriteEntry): void {
 function startRenameGroup(name: string): void {
   renamingGroup.value = name;
   renameGroupDraft.value = name;
+  editingGroupKey.value = "";
+  editingNoteKey.value = "";
+  focusInlineInput();
 }
 
-function saveRenameGroup(): void {
+function saveRenameGroup(event?: Event): void {
   const from = renamingGroup.value;
   if (!from) return;
+  const host = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".favorites-manager-group-head") ?? null;
   renameGroup(from, renameGroupDraft.value);
   const to = renameGroupDraft.value.trim();
   if (to && to !== from) {
@@ -432,11 +468,15 @@ function saveRenameGroup(): void {
   ensureGroupOrder();
   renamingGroup.value = "";
   setNotice(`已重命名分组：${from}`);
+  restoreInlineFocus(host, "rename-group");
 }
 
-function cancelRenameGroup(): void {
+function cancelRenameGroup(event?: Event): void {
+  if (event instanceof KeyboardEvent && event.isComposing) return;
+  const host = (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".favorites-manager-group-head") ?? null;
   renamingGroup.value = "";
   renameGroupDraft.value = "";
+  restoreInlineFocus(host, "rename-group");
 }
 
 function removeGroup(name: string): void {
@@ -530,16 +570,9 @@ async function onFileChange(event: Event): Promise<void> {
   }
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === "Escape") close();
-}
-
-onMounted(() => {
-  void nextTick(() => closeRef.value?.focus());
-  window.addEventListener("keydown", onKeydown);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKeydown);
+useDialogFocus({
+  dialogRef,
+  initialFocusRef: closeRef,
+  onClose: close
 });
 </script>

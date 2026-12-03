@@ -252,4 +252,71 @@ describe("海克斯数据视图", () => {
     expect(wrapper.html()).toContain("卢登的回声");
     expect(text).toContain("E Q W Q");
   });
+
+  it("空态文案不依赖左右方向，选中行设置 aria-current 并在窄屏滚动到详情面板", async () => {
+    const originalInnerWidth = window.innerWidth;
+    const originalInnerHeight = window.innerHeight;
+    const originalMatchMedia = window.matchMedia;
+    try {
+      Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
+      window.matchMedia = vi.fn().mockReturnValue({ matches: false }) as typeof window.matchMedia;
+
+      const wrapper = mount(AramView);
+      const detailPanel = wrapper.get(".aram-detail-panel");
+      expect(detailPanel.text()).toContain("选择强化查看详情");
+      expect(detailPanel.text()).not.toContain("左侧");
+
+      const scrollIntoView = vi.fn();
+      (detailPanel.element as HTMLElement).scrollIntoView = scrollIntoView;
+
+      const rows = wrapper.findAll(".aram-row");
+      expect(rows[0].attributes("aria-current")).toBeUndefined();
+      expect(rows[1].attributes("aria-current")).toBeUndefined();
+
+      await rows[0].trigger("click");
+      await flushPromises();
+      expect(rows[0].attributes("aria-current")).toBe("true");
+      expect(rows[1].attributes("aria-current")).toBeUndefined();
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
+
+      // 开启减少动效时降级为 auto
+      scrollIntoView.mockClear();
+      window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as typeof window.matchMedia;
+      await rows[1].trigger("click");
+      await flushPromises();
+      expect(rows[0].attributes("aria-current")).toBeUndefined();
+      expect(rows[1].attributes("aria-current")).toBe("true");
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "auto", block: "nearest" });
+
+      // 宽屏且详情面板已在视口内时不触发滚动
+      scrollIntoView.mockClear();
+      Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+      vi.spyOn(detailPanel.element, "getBoundingClientRect").mockReturnValue({
+        top: 120,
+        bottom: 500,
+        left: 700,
+        right: 1100,
+        width: 400,
+        height: 380,
+        x: 700,
+        y: 120,
+        toJSON: () => ({})
+      });
+      await rows[0].trigger("click");
+      await flushPromises();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      // 切换到英雄榜时检查方向中立的空态提示
+      await wrapper.findAll("button").find((item) => item.text() === "英雄榜")!.trigger("click");
+      expect(detailPanel.text()).toContain("选择英雄查看推荐搭配");
+      expect(detailPanel.text()).not.toContain("左侧");
+
+      wrapper.unmount();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: originalInnerWidth, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: originalInnerHeight, configurable: true });
+      window.matchMedia = originalMatchMedia;
+    }
+  });
 });

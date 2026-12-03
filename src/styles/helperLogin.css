@@ -100,8 +100,8 @@ button:disabled { opacity: .6; cursor: default; }
 a { color: #d8bd7e; }
 .refresh { margin-top: 8px; }
 .hint {
-  color: #6c7683;
-  font-size: 11px;
+  color: #9aa4b2;
+  font-size: 12px;
   line-height: 1.5;
 }
 .account-line {

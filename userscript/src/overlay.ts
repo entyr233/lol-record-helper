@@ -129,6 +129,7 @@ export function createPanel(log: (...args: unknown[]) => void, warn: (...args: u
   function closePanel() {
     generation += 1;
     loading = false;
+    document.removeEventListener("keydown", onKeydown);
     if (mounted) {
       try { mounted.unmount(); } catch (e) { console.warn("[lol-tft]", e); }
       mounted = null;
@@ -250,6 +251,7 @@ export function createPanel(log: (...args: unknown[]) => void, warn: (...args: u
     overlay.appendChild(head);
     overlay.appendChild(host);
     document.body.appendChild(overlay);
+    document.addEventListener("keydown", onKeydown);
     document.documentElement.style.overflow = "hidden";
     host.textContent = "正在加载战绩界面…";
     try { closeBtn.focus(); } catch (e) { /* ignore */ }
@@ -283,20 +285,46 @@ export function createPanel(log: (...args: unknown[]) => void, warn: (...args: u
     }
   }
 
-  function collectFocusable(root: ParentNode): HTMLElement[] {
-    const selector = "button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])";
+  function hasInnerModal(root: ParentNode): boolean {
+    if (root.querySelector("[aria-modal='true']:not([hidden])")) return true;
+    const all = root.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      const shadow = all[i].shadowRoot;
+      if (shadow && hasInnerModal(shadow)) return true;
+    }
+    return false;
+  }
+
+  function collectFocusable(root: ParentNode, requireRects?: boolean): HTMLElement[] {
+    const selector = "button:not([disabled]),a[href],input:not([disabled]):not([type='hidden']),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])";
+    const hasLayout = requireRects ?? (root instanceof Element && root.getClientRects().length > 0);
     let result = Array.from(root.querySelectorAll<HTMLElement>(selector));
     const all = root.querySelectorAll("*");
     for (let i = 0; i < all.length; i++) {
       const shadow = all[i].shadowRoot;
-      if (shadow) result = result.concat(collectFocusable(shadow));
+      if (shadow) result = result.concat(collectFocusable(shadow, hasLayout));
     }
-    return result.filter(function (el) { return el.getClientRects().length > 0; });
+    return result.filter(function (el) {
+      if (el.hidden || el.closest("[hidden]")) return false;
+      const tabIndex = el.getAttribute("tabindex");
+      if (tabIndex !== null && Number(tabIndex) < 0) return false;
+      if (hasLayout && el.getClientRects().length === 0) return false;
+      return true;
+    });
   }
 
-  document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && overlay) closePanel();
-    if (event.key !== "Tab" || !overlay) return;
+  function onKeydown(event: KeyboardEvent) {
+    if (!overlay || !overlay.isConnected) return;
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    // 应用内打开子模态框（如收藏管理、设置面板）时，将 Esc 与 Tab 交给内层对话框处理。
+    if (hasInnerModal(overlay)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closePanel();
+      return;
+    }
+    if (event.key !== "Tab") return;
     const items = collectFocusable(overlay);
     if (!items.length) return;
     const first = items[0];
@@ -305,7 +333,7 @@ export function createPanel(log: (...args: unknown[]) => void, warn: (...args: u
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
     if (!items.includes(active as HTMLElement)) {
       event.preventDefault();
-      first.focus();
+      (event.shiftKey ? last : first).focus();
       return;
     }
     if (event.shiftKey && active === first) {
@@ -315,7 +343,7 @@ export function createPanel(log: (...args: unknown[]) => void, warn: (...args: u
       event.preventDefault();
       first.focus();
     }
-  });
+  }
 
   return { openPanel, closePanel, injectStyle, mountHelperPanel };
 }

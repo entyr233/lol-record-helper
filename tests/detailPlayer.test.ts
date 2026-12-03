@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
-import BattleDetailPlayer from "../src/components/BattleDetailPlayer.vue";
+import BattleDetailPlayer, { DAMAGE_LEGEND } from "../src/components/BattleDetailPlayer.vue";
 import type { PlayerDetail } from "../src/api/types";
 import { summarizePlayers } from "../src/utils/battlePlayers";
 
@@ -35,6 +35,7 @@ const HistogramStub = defineComponent({
     return () =>
       h("div", {
         class: "hist-stub",
+        "data-color": props.color,
         "data-title": props.title,
         "data-value": String(props.value ?? ""),
         "data-text": props.text
@@ -176,11 +177,13 @@ describe("BattleDetailPlayer 组队标签", () => {
 });
 
 describe("BattleDetailPlayer 悬浮说明", () => {
-  it("伤害模式的 4 个柱子分别带总/魔法/物理/真实伤害说明", () => {
+  it("伤害模式的 4 个柱子分别带总/魔法/物理/真实伤害说明与对应配色", () => {
     const wrapper = mountPlayer({ mode: "伤害" });
 
-    const titles = wrapper.findAll(".hist-stub").map((bar) => bar.attributes("data-title"));
-    expect(titles).toEqual(["对英雄总伤害", "魔法伤害", "物理伤害", "真实伤害"]);
+    const bars = wrapper.findAll(".hist-stub");
+    expect(bars.map((bar) => bar.attributes("data-title"))).toEqual(["对英雄总伤害", "魔法伤害", "物理伤害", "真实伤害"]);
+    expect(bars.map((bar) => bar.attributes("data-color"))).toEqual(DAMAGE_LEGEND.map((item) => item.color));
+    expect(bars.map((bar) => bar.attributes("data-color"))).toEqual(["#d9a441", "#6ea8fe", "#e06c58", "#e2e8f0"]);
   });
 
   it("概要模式的 KDA/伤害占比/补刀三列带说明", () => {
