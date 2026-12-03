@@ -3,12 +3,17 @@ import { chromium, expect, test } from "@playwright/test";
 
 const origin = "https://www.wegame.com.cn";
 const shell = readFileSync("userscript/lol-tft.user.js", "utf8");
+const daySeconds = 24 * 60 * 60;
+const menuTitle = "保持本机登录（最多 30 天）";
 
 for (const mode of ["脚本菜单", "专用窗口"]) test(mode + "：重开后仍能认证，注销后保持退出", async ({ browserName, channel }, testInfo) => {
   test.skip(browserName !== "chromium", "此测试覆盖 Chromium 浏览器进程重启");
   test.setTimeout(90_000);
   const profile = testInfo.outputPath("profile");
-  const expires = Math.floor(Date.now() / 1000) + 3600;
+  const startSeconds = Math.floor(Date.now() / 1000);
+  const accountExpiry = startSeconds + 7 * daySeconds;
+  const monthlyExpiry = startSeconds + 30 * daySeconds;
+  let validTicket = "fixture-only";
 
   for (const step of ["登录", "重开", "注销后重开"]) {
     const context = await chromium.launchPersistentContext(profile, {
@@ -22,8 +27,13 @@ for (const mode of ["脚本菜单", "专用窗口"]) test(mode + "：重开后�
         if (url.origin !== origin) return route.abort();
         if (url.pathname === "/account") {
           const cookies = await route.request().headerValue("cookie");
-          const valid = cookies?.split(/;\s*/).includes("tgp_ticket=fixture-only");
+          const fields = cookies?.split(/;\s*/) ?? [];
+          const valid = fields.includes("tgp_ticket=" + validTicket) && fields.includes("p_uin=o10001");
           return route.fulfill({ status: valid ? 200 : 401, body: "" });
+        }
+        if (url.pathname === "/rotate") {
+          validTicket = "fixture-reissued";
+          return route.fulfill({ headers: { "set-cookie": "tgp_ticket=" + validTicket + "; Path=/; Secure; HttpOnly" }, body: "" });
         }
         if (url.pathname === "/logout") {
           return route.fulfill({ headers: { "set-cookie": "tgp_ticket=; Path=/; Secure; HttpOnly; Max-Age=0" }, body: "" });
@@ -34,45 +44,61 @@ for (const mode of ["脚本菜单", "专用窗口"]) test(mode + "：重开后�
       if (step === "登录") {
         await context.addCookies([
           { url: origin, name: "tgp_ticket", value: "fixture-only", secure: true, httpOnly: true },
-          { url: origin, name: "p_uin", value: "o10001", secure: true, expires },
+          { url: origin, name: "p_uin", value: "o10001", secure: true, sameSite: "Strict",
+            ...(mode === "专用窗口" ? { expires: accountExpiry } : {}) },
           { url: origin, name: "unrelated", value: "session-only", secure: true }
         ]);
       }
       const page = await context.newPage();
-      await page.goto(origin + "/helper/lol/");
-      if (mode === "脚本菜单" && step === "登录") {
-        // 用隔离配置中的两枚测试 Cookie 模拟管理器接口；落盘、发送与重启由真实浏览器执行。
+      if (mode === "脚本菜单") {
+        // 管理器接口使用测试替身，Cookie 的落盘、发送、注销与进程重启由浏览器执行。
+        await page.clock.setFixedTime(new Date((startSeconds + (step === "登录" ? 0 : 8 * daySeconds)) * 1000));
         await page.exposeFunction("listFixture", async ({ name }: { name: string }) => {
           if (!["tgp_ticket", "p_uin"].includes(name)) return [];
           return (await context.cookies(origin)).filter(item => item.name === name).map(item => ({
-            ...item, hostOnly: true, session: item.expires < 0, sameSite: "unspecified", expirationDate: item.expires
+            ...item, hostOnly: true, session: item.expires < 0, expirationDate: item.expires,
+            sameSite: name === "p_uin" ? item.sameSite.toLowerCase() : "unspecified"
           }));
         });
         await page.exposeFunction("setFixture", async (item: { name: string; value: string; expirationDate: number; httpOnly: boolean; secure: boolean }) => {
-          expect(item).toMatchObject({ name: "tgp_ticket", value: "fixture-only", httpOnly: true, secure: true, path: "/" });
+          expect(item).toMatchObject({ name: "tgp_ticket", value: validTicket, httpOnly: true, secure: true, path: "/" });
           await context.addCookies([{ url: origin, name: item.name, value: item.value, expires: item.expirationDate, httpOnly: item.httpOnly, secure: item.secure }]);
         });
-        await page.addScriptTag({ content: `
-          window.GM = { cookie: { list: listFixture, set: setFixture } };
+        await page.addInitScript({ content: `
+          window.GM = {
+            cookie: { list: listFixture, set: setFixture },
+            getValue: async (key, fallback) => JSON.parse(localStorage.getItem("fixture:" + key)) ?? fallback,
+            setValue: async (key, value) => localStorage.setItem("fixture:" + key, JSON.stringify(value))
+          };
           window.GM_registerMenuCommand = (title, action) => {
-            if (title === "保持本机登录（最多 7 天）") {
+            document.addEventListener("DOMContentLoaded", () => {
               const button = document.createElement("button");
               button.textContent = title;
               button.onclick = action;
               document.body.append(button);
-            }
+            }, { once: true });
           };
-        ` });
+        ` + shell });
+      } else {
+        await page.addInitScript({ content: shell });
       }
-      await page.addScriptTag({ content: shell });
+      await page.goto(origin + "/helper/lol/");
       if (mode === "脚本菜单" && step === "登录") {
         const dialog = page.waitForEvent("dialog").then(async dialog => {
           const message = dialog.message();
           await dialog.accept();
           expect(message).toContain("已在此浏览器保存");
         });
-        await page.getByRole("button", { name: "保持本机登录（最多 7 天）" }).click();
+        await page.getByRole("button", { name: menuTitle }).click();
         await dialog;
+        expect((await context.cookies(origin)).find(item => item.name === "tgp_ticket")?.expires).toBe(monthlyExpiry);
+
+        // 第八天官网签发新的会话票据，重新打开页面后仍以首次点选的日期为准。
+        await page.clock.setFixedTime(new Date((startSeconds + 8 * daySeconds) * 1000));
+        await page.evaluate(async () => { await fetch("/rotate"); });
+        expect((await context.cookies(origin)).find(item => item.name === "tgp_ticket")?.expires).toBe(-1);
+        await page.reload();
+        await expect.poll(async () => (await context.cookies(origin)).find(item => item.name === "tgp_ticket")?.expires).toBe(monthlyExpiry);
       }
       if (mode === "脚本菜单" && step === "重开") {
         expect((await context.cookies(origin)).some(item => item.name === "unrelated")).toBe(false);
@@ -82,7 +108,8 @@ for (const mode of ["脚本菜单", "专用窗口"]) test(mode + "：重开后�
         expect(accountCookie).toBeUndefined();
         expect(await page.evaluate(() => window.TGP?.status?.uin)).toBeUndefined();
       } else {
-        expect(accountCookie?.expires).toBe(expires);
+        expect(accountCookie?.expires).toBe(mode === "脚本菜单" ? monthlyExpiry : accountExpiry);
+        expect(accountCookie?.sameSite).toBe("Strict");
         expect(accountCookie?.secure).toBe(true);
         expect(await page.evaluate(() => window.TGP?.status?.uin)).toBe("10001");
       }

@@ -45,7 +45,12 @@ declare global {
   const unsafeWindow: Window | undefined;
   function GM_getResourceText(name: string): string;
   function GM_registerMenuCommand(title: string, action: () => void): unknown;
-  const GM: { registerMenuCommand?: typeof GM_registerMenuCommand; cookie?: ScriptCookieApi } | undefined;
+  const GM: {
+    registerMenuCommand?: typeof GM_registerMenuCommand;
+    cookie?: ScriptCookieApi;
+    getValue?<T>(key: string, fallback: T): Promise<T>;
+    setValue?(key: string, value: unknown): Promise<void>;
+  } | undefined;
   function GM_xmlhttpRequest(options: {
     method: string;
     url: string;

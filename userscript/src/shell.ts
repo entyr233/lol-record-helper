@@ -1,5 +1,6 @@
 import { canUsePanelHere } from "./host";
 import { registerMenuCommands } from "./menu";
+import { canRememberLoginHere, recheckRememberedLogin } from "./rememberLogin";
 import { installHelperTgpBridge, installBridge, isLolQqBridgeHost } from "./bridge";
 import { createPanel } from "./overlay";
 import { mountLauncher } from "./launcher";
@@ -10,6 +11,11 @@ function startShell(): void {
   installHelperTgpBridge();
   if (isLolQqBridgeHost()) { installBridge(); return; }
   if (window.top !== window) return;
+  if (canRememberLoginHere()) {
+    window.addEventListener("pageshow", recheckRememberedLogin);
+    document.addEventListener("visibilitychange", recheckRememberedLogin);
+    if (document.readyState === "complete") void recheckRememberedLogin();
+  }
   const log = (...args: unknown[]) => console.log("[lol-tft] v" + VERSION, ...args);
   const warn = (...args: unknown[]) => console.warn("[lol-tft] v" + VERSION, ...args);
   const panel = createPanel(log, warn);

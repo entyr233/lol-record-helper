@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LOL 战绩助手
 // @namespace    mscststs
-// @version      2.23.1
+// @version      2.24.0
 // @description  LOL 战绩助手：英雄联盟国服战绩查询，支持官方助手登录、大区切换与掌盟详情回退
 // @author       mscststs
 // @homepage     https://github.com/entyr233/lol-record-helper
@@ -20,8 +20,10 @@
 // @grant        GM_getResourceText
 // @grant        GM_registerMenuCommand
 // @grant        GM.cookie
+// @grant        GM.getValue
+// @grant        GM.setValue
 // @grant        unsafeWindow
-// @resource     lol-tft-ui https://github.com/entyr233/lol-record-helper/releases/download/v2.23.1/lol-tft-ui.js
+// @resource     lol-tft-ui https://github.com/entyr233/lol-record-helper/releases/download/v2.24.0/lol-tft-ui.js
 // @connect      mlol.qt.qq.com
 // @connect      lol.qq.com
 // @connect      game.gtimg.cn
@@ -51,11 +53,11 @@
   }
 
   // userscript/src/rememberLogin.ts
-  var loginNames = [
-    "tgp_ticket",
+  var LOGIN_RETENTION_DAYS = 30;
+  var retentionSeconds = LOGIN_RETENTION_DAYS * 24 * 60 * 60;
+  var preferenceKey = "wegame-remember-login";
+  var otherLoginNames = [
     "tgp_id",
-    "uin",
-    "p_uin",
     "skey",
     "p_skey",
     "tgp_biz_ticket",
@@ -66,23 +68,80 @@
     "region"
   ];
   var sameSiteAttribute = { no_restriction: "None", strict: "Strict", lax: "Lax" };
+  function canRememberLoginHere() {
+    return isWeGameHost() && location.protocol === "https:" && window.top === window;
+  }
   async function rememberLogin() {
-    if (!isWeGameHost() || location.protocol !== "https:" || window.top !== window) return "请在 WeGame 官网打开此菜单。";
+    if (!canRememberLoginHere()) return "请在 WeGame 官网打开此菜单。";
+    const expiresAtSeconds = Math.floor(Date.now() / 1e3) + retentionSeconds;
+    const result = await saveLoginUntil(expiresAtSeconds);
+    if ("error" in result) return result.error;
+    let message = "已在此浏览器保存当前 WeGame 登录，最多 " + LOGIN_RETENTION_DAYS + " 天。";
+    if (result.earliestExpirySeconds < expiresAtSeconds) {
+      const date = new Date(result.earliestExpirySeconds * 1e3).toLocaleString("zh-CN");
+      message += "部分已有登录 Cookie 最早于 " + date + " 到期，沿用其原有期限。";
+    }
+    const fallback = message + "管理器无法记住此设置，官网重新签发会话 Cookie 后请再次点选菜单。";
+    if (typeof GM === "undefined" || !(GM == null ? void 0 : GM.getValue) || !GM.setValue) return fallback;
+    try {
+      await GM.setValue(preferenceKey, { accountId: result.accountId, expiresAtSeconds });
+    } catch (e) {
+      return fallback;
+    }
+    return message + "官方票据提前失效时需重新登录。";
+  }
+  var rechecking = false;
+  async function recheckRememberedLogin() {
+    var _a;
+    if (rechecking || !canRememberLoginHere() || document.visibilityState === "hidden" || typeof GM === "undefined" || !(GM == null ? void 0 : GM.getValue)) return;
+    rechecking = true;
+    try {
+      const saved = await GM.getValue(preferenceKey, null);
+      if (!saved) return;
+      const now = Math.floor(Date.now() / 1e3);
+      if (typeof saved.accountId !== "string" || !/^[1-9]\d*$/.test(saved.accountId) || !Number.isSafeInteger(saved.expiresAtSeconds) || saved.expiresAtSeconds <= now || saved.expiresAtSeconds > now + retentionSeconds) {
+        await ((_a = GM.setValue) == null ? void 0 : _a.call(GM, preferenceKey, null));
+        return;
+      }
+      await saveLoginUntil(saved.expiresAtSeconds, saved.accountId);
+    } catch (e) {
+    } finally {
+      rechecking = false;
+    }
+  }
+  function matchesLoginCookie(original, current) {
+    return current.name === original.name && current.value === original.value && current.path === original.path && current.domain === original.domain && current.hostOnly === original.hostOnly && current.secure === original.secure && current.httpOnly === original.httpOnly && current.sameSite === original.sameSite && !current.partitionKey && !current.firstPartyDomain;
+  }
+  async function saveLoginUntil(expirationDate, expectedAccountId) {
+    var _a;
     const api = typeof GM === "undefined" ? void 0 : GM == null ? void 0 : GM.cookie;
-    if (!(api == null ? void 0 : api.list) || !api.set) return "当前脚本管理器未提供 Cookie 权限，请检查此脚本的授权。";
+    if (!(api == null ? void 0 : api.list) || !api.set) return { error: "当前脚本管理器未提供 Cookie 权限，请检查此脚本的授权。" };
     const url = location.origin + "/api/v1/wegame.pallas.game.LolBattle/GetSummonerInfo";
     try {
       const read = (name) => api.list({ url, name });
+      const accountCookies = (await Promise.all([read("uin"), read("p_uin")])).flat();
+      const account = accountCookies.find((cookie) => /^o?0*[1-9]\d*$/.test(cookie.value));
+      if (!account) return { error: "未读到当前账号，请完成 WeGame 登录后再试。" };
+      const accountId = account.value.replace(/^o?0*/, "");
+      if (expectedAccountId && expectedAccountId !== accountId) {
+        return { error: "当前账号已切换，请在新账号下选择保持本机登录。" };
+      }
       const tickets = await read("tgp_ticket");
-      if (!tickets.some((cookie) => cookie.value)) return "未读到 WeGame 登录票据。请先登录，并确认脚本管理器允许访问 WeGame 的 HttpOnly Cookie。";
-      const cookies = tickets.concat(...await Promise.all(loginNames.slice(1).map(read)));
-      if (!cookies.some((cookie) => (cookie.name === "uin" || cookie.name === "p_uin") && cookie.value)) return "未读到当前账号，请完成 WeGame 登录后再试。";
-      const pending = cookies.filter((cookie) => cookie.session && cookie.value);
-      if (!pending.length) return "当前可读取的 WeGame 登录 Cookie 已由浏览器持久保存。";
+      if (!tickets.some((cookie) => cookie.value)) {
+        return { error: "未读到 WeGame 登录票据。请先登录，并确认脚本管理器允许访问 WeGame 的 HttpOnly Cookie。" };
+      }
+      const cookies = tickets.concat(accountCookies, ...await Promise.all(otherLoginNames.map(read)));
+      const pending = cookies.filter((cookie) => cookie.value && cookie.session);
+      let earliestExpirySeconds = expirationDate;
+      for (const cookie of cookies) {
+        if (cookie.value && !cookie.session && cookie.expirationDate !== void 0) {
+          earliestExpirySeconds = Math.min(earliestExpirySeconds, cookie.expirationDate);
+        }
+      }
       const checked = /* @__PURE__ */ new Set();
       for (const cookie of pending) {
         if (cookie.partitionKey || cookie.firstPartyDomain || cookie.sameSite !== "unspecified" && !(cookie.sameSite in sameSiteAttribute)) {
-          return "当前票据的保护属性无法完整保留，此次未修改登录 Cookie。";
+          return { error: "当前票据的保护属性无法完整保留，此次未修改登录 Cookie。" };
         }
         if (cookie.httpOnly && cookie.sameSite !== "unspecified" && !checked.has(cookie.sameSite)) {
           const name = "__Host-lol-tft-check-" + crypto.randomUUID();
@@ -97,13 +156,19 @@
             expirationDate: Math.floor(Date.now() / 1e3) + 15
           });
           if (!(await read(name)).some((item) => item.httpOnly && item.sameSite === cookie.sameSite)) {
-            return "当前脚本管理器无法保留 HttpOnly 票据的 SameSite 属性，此次未修改登录 Cookie。";
+            return { error: "当前脚本管理器无法保留 HttpOnly 票据的 SameSite 属性，此次未修改登录 Cookie。" };
           }
           checked.add(cookie.sameSite);
         }
       }
-      const expirationDate = Math.floor(Date.now() / 1e3) + 7 * 24 * 60 * 60;
+      const written = [];
       for (const cookie of pending) {
+        const current = (await read(cookie.name)).find((item) => matchesLoginCookie(cookie, item));
+        if (!current || expirationDate <= Date.now() / 1e3) return { error: "登录状态或保存期限已变化，请确认当前账号后重试。" };
+        if (!current.session) {
+          earliestExpirySeconds = Math.min(earliestExpirySeconds, (_a = current.expirationDate) != null ? _a : expirationDate);
+          continue;
+        }
         const { name, value, path, httpOnly, secure } = cookie;
         const domain = cookie.hostOnly ? void 0 : cookie.domain;
         if (httpOnly || cookie.sameSite === "unspecified") {
@@ -111,14 +176,15 @@
         } else {
           document.cookie = name + "=" + value + "; Path=" + path + "; Expires=" + new Date(expirationDate * 1e3).toUTCString() + "; SameSite=" + sameSiteAttribute[cookie.sameSite] + (domain ? "; Domain=" + domain : "") + (secure ? "; Secure" : "");
         }
+        written.push(cookie);
       }
-      const saved = (await Promise.all([...new Set(pending.map((cookie) => cookie.name))].map(read))).flat();
-      if (!pending.every((cookie) => saved.some((item) => item.name === cookie.name && item.path === cookie.path && item.domain === cookie.domain && item.hostOnly === cookie.hostOnly && item.secure === cookie.secure && item.httpOnly === cookie.httpOnly && item.sameSite === cookie.sameSite && !item.session && item.expirationDate !== void 0 && Math.abs(item.expirationDate - expirationDate) <= 1))) {
-        return "未能完整保存登录状态，请检查脚本的 WeGame Cookie 权限。";
+      const saved = (await Promise.all([...new Set(written.map((cookie) => cookie.name))].map(read))).flat();
+      if (!written.every((cookie) => saved.some((item) => matchesLoginCookie(cookie, item) && !item.session && item.expirationDate !== void 0 && Math.abs(item.expirationDate - expirationDate) <= 1))) {
+        return { error: "未能完整保存登录状态，请检查脚本的 WeGame Cookie 权限。" };
       }
-      return "已在此浏览器保存当前 WeGame 登录，最多 7 天。官方票据提前失效时需重新登录。";
+      return { accountId, earliestExpirySeconds };
     } catch (e) {
-      return "未能确认登录状态已保存，请检查脚本的 WeGame Cookie 权限后重试。";
+      return { error: "未能确认登录状态已保存，请检查脚本的 WeGame Cookie 权限后重试。" };
     }
   }
 
@@ -152,8 +218,8 @@
         openProjectUrl(PROJECT_HOME + "/issues");
       } }
     ];
-    if (isWeGameHost() && location.protocol === "https:" && window.top === window) {
-      commands.push({ title: "保持本机登录（最多 7 天）", run: async () => {
+    if (canRememberLoginHere()) {
+      commands.push({ title: "保持本机登录（最多 " + LOGIN_RETENTION_DAYS + " 天）", run: async () => {
         window.alert(await rememberLogin());
       } });
     }
@@ -287,10 +353,10 @@
   }
   function createUiLoader(warn) {
     const UI_RESOURCE = "lol-tft-ui";
-    const UI_TAG = "v2.23.1";
+    const UI_TAG = "v2.24.0";
     const UI_URLS = buildUiUrls("entyr233/lol-record-helper", UI_TAG);
     const UI_URL = UI_URLS[0];
-    const UI_SHA256 = "bb0811ca13351bc36e414d2383fcc22642fae718433fdf1f7e07a14e3707145b";
+    const UI_SHA256 = "73ee0d7601e738f58892127b0b4bae4c127fb2224f85f76709029d0c3bcb6682";
     let libCache = null;
     let libPromise = null;
     function verifyAndEvaluate(text) {
@@ -420,7 +486,7 @@
 
   // userscript/src/overlay.ts
   function createPanel(log, warn) {
-    const VERSION = "2.23.1";
+    const VERSION = "2.24.0";
     const Z = "2147483000";
     const STYLE_ID = "lol-tft-entry-style";
     function officialHelperUrl() {
@@ -770,7 +836,7 @@
 
   // userscript/src/shell.ts
   function startShell() {
-    const VERSION = "2.23.1";
+    const VERSION = "2.24.0";
     registerMenuCommands(() => openPanel());
     installHelperTgpBridge();
     if (isLolQqBridgeHost()) {
@@ -778,6 +844,11 @@
       return;
     }
     if (window.top !== window) return;
+    if (canRememberLoginHere()) {
+      window.addEventListener("pageshow", recheckRememberedLogin);
+      document.addEventListener("visibilitychange", recheckRememberedLogin);
+      if (document.readyState === "complete") void recheckRememberedLogin();
+    }
     const log = (...args) => console.log("[lol-tft] v" + VERSION, ...args);
     const warn = (...args) => console.warn("[lol-tft] v" + VERSION, ...args);
     const panel = createPanel(log, warn);

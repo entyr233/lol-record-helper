@@ -21,6 +21,8 @@
     "GM_getResourceText",
     "GM_registerMenuCommand",
     "GM.cookie",
+    "GM.getValue",
+    "GM.setValue",
     "unsafeWindow"
   ],
   "connects": [
