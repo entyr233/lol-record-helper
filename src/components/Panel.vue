@@ -1,7 +1,7 @@
 <template>
   <section class="panel">
     <header class="panel-title">
-      <span class="panel-title-text">{{ title }}</span>
+      <component :is="headingTag" class="panel-title-text">{{ title }}</component>
       <span class="panel-spacer"></span>
       <slot name="title-expand"></slot>
     </header>
@@ -12,5 +12,5 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{ title: string }>();
+withDefaults(defineProps<{ title: string; headingTag?: "h2" | "h3" }>(), { headingTag: "h2" });
 </script>

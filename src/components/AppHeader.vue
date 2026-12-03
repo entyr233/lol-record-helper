@@ -17,7 +17,7 @@
       </button>
     </form>
 
-    <details ref="favoritesDetails" class="header-favorites">
+    <details ref="favoritesDetails" class="header-favorites" @keydown="handleFavoritesEscape">
       <summary>收藏 {{ favorites.length }}</summary>
       <div class="favorites-pop">
         <p v-if="!favorites.length" class="favorites-empty">还没有收藏玩家</p>
@@ -204,7 +204,30 @@ function dropOn(entry: FavoriteEntry, event: DragEvent): void {
 }
 
 function closeFavorites(): void {
+  noteEditingKey.value = "";
+  noteDraft.value = "";
   if (favoritesDetails.value) favoritesDetails.value.open = false;
+}
+
+function onDocumentPointerdown(event: Event): void {
+  const details = favoritesDetails.value;
+  if (!details?.open) return;
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  if (path.includes(details)) return;
+  if (event.target instanceof Node && details.contains(event.target)) return;
+  closeFavorites();
+}
+
+function handleFavoritesEscape(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  if (event.defaultPrevented || event.isComposing) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const details = favoritesDetails.value;
+  if (!details?.open || noteEditingKey.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeFavorites();
+  details.querySelector<HTMLElement>("summary")?.focus();
 }
 
 function openManager(): void {
@@ -248,6 +271,8 @@ function syncPreferredArea(): void {
 
 onMounted(() => {
   window.addEventListener("lol-tft:preferred-area-change", syncPreferredArea);
+  document.addEventListener("pointerdown", onDocumentPointerdown, true);
+  document.addEventListener("keydown", handleFavoritesEscape, true);
   // 登录状态以 cookie 为准。
   loggedIn.value = hasLoginState();
   // 记住过区服且登录态在 → 直接落地自己的战绩页（刷新后不再退回「请先选择区服」）
@@ -265,6 +290,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("lol-tft:preferred-area-change", syncPreferredArea);
+  document.removeEventListener("pointerdown", onDocumentPointerdown, true);
+  document.removeEventListener("keydown", handleFavoritesEscape, true);
 });
 
 /** 只有用户主动选择大区时才更新个人常驻大区。 */
@@ -283,6 +310,15 @@ watch(() => route.params.area, (value) => {
   selectedArea.value = Number(value || preferredArea.value) || "";
   loggedIn.value = hasLoginState();
 });
+
+watch(
+  () => [route.name, route.params.nickname] as const,
+  ([name, nickname]) => {
+    const value = Array.isArray(nickname) ? nickname[0] : nickname;
+    keyword.value = name === "search" ? String(value || "") : "";
+  },
+  { immediate: true }
+);
 
 function search(): void {
   if (!keyword.value) return;

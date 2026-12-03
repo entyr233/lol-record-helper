@@ -20,7 +20,7 @@
     </span>
     <span class="battle-kda" title="击杀/死亡/助攻">
       <span class="battle-kda-line"><b>{{ battle.kills ?? 0 }}</b><i>/</i><b class="d">{{ battle.deaths ?? 0 }}</b><i>/</i><b>{{ battle.assists ?? 0 }}</b></span>
-      <span class="battle-kda-sub">KDA</span>
+      <span class="battle-kda-sub">{{ kdaText }}</span>
     </span>
     <span class="battle-index">#{{ index + 1 }}</span>
   </li>
@@ -34,7 +34,7 @@ import { getQueueName } from "../const/queues";
 import { getJudgement } from "../const/judgements";
 import { tierLabel } from "../const/tiers";
 import { battleResultLabel, classifyBattle } from "../const/wins";
-import { formatDateTime, formatDuration } from "../utils/format";
+import { formatDateTime, formatDuration, kdaRatio } from "../utils/format";
 
 const props = defineProps<{ battle: OverviewBattle; index: number }>();
 
@@ -56,4 +56,11 @@ const tierSnapshot = computed(() => {
 const judgementLabel = computed(() => getJudgement(props.battle.battle_type, 1)[0] ?? "");
 const duration = computed(() => formatDuration(props.battle.game_time_played));
 const startTime = computed(() => formatDateTime(props.battle.game_start_time));
+const kdaText = computed(() => {
+  const kills = Number(props.battle.kills ?? 0) || 0;
+  const deaths = Number(props.battle.deaths ?? 0) || 0;
+  const assists = Number(props.battle.assists ?? 0) || 0;
+  if (deaths === 0 && kills + assists > 0) return "Perfect";
+  return kdaRatio(kills, deaths, assists).toFixed(2) + " KDA";
+});
 </script>

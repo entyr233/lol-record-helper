@@ -1,6 +1,6 @@
 <template>
   <div class="page page--landing">
-    <p class="page-title">{{ selectedArea && hasLogin() ? "英雄联盟战绩查询" : "请先选择区服" }}</p>
+    <h1 class="page-title">{{ selectedArea && hasLogin() ? "英雄联盟战绩查询" : "请先选择区服" }}</h1>
     <p class="landing-sub">选择大区后查看自己的战绩，或直接进入收藏和最近查看的玩家</p>
 
     <div class="landing-area-picker">

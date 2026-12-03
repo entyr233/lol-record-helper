@@ -19,6 +19,14 @@
       </div>
 
       <div class="settings-body">
+        <div v-if="pendingConfirm" class="inline-confirm" role="alertdialog" :aria-label="pendingConfirm.message">
+          <span class="inline-confirm-text">{{ pendingConfirm.message }}</span>
+          <span class="inline-confirm-actions">
+            <button type="button" class="favorites-manager-mini inline-confirm-ok" @click="confirmPending">{{ pendingConfirm.confirmLabel }}</button>
+            <button ref="confirmCancelRef" type="button" class="favorites-manager-mini inline-confirm-cancel" @click="cancelPending">取消</button>
+          </span>
+        </div>
+
         <p v-if="notice" class="favorites-manager-notice" role="status">{{ notice }}</p>
 
         <section class="settings-section">
@@ -65,7 +73,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { clearAramggApiKey, clearAramggCache, hasAramggApiKey, isAramggApiKeySessionOnly } from "../api/aramgg";
 import { clearStaticDataCache } from "../api/staticData";
 import { clearBattleFeedCache } from "../composables/useBattleFeed";
@@ -93,12 +101,21 @@ interface SettingsCategory {
   bytes: number;
 }
 
+interface PendingConfirm {
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
 const emit = defineEmits<{ close: []; openFavorites: [] }>();
 const version = __APP_VERSION__;
 const dialogRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);
+const confirmCancelRef = ref<HTMLButtonElement | null>(null);
 const notice = ref("");
+const pendingConfirm = ref<PendingConfirm | null>(null);
 const inventoryVersion = ref(0);
+let confirmTrigger: HTMLElement | null = null;
 
 const { favorites, clear: clearFavorites } = useFavorites();
 const { recentPlayers, clear: clearRecentPlayers } = useRecentPlayers();
@@ -157,22 +174,87 @@ function setNotice(message: string): void {
   notice.value = message;
 }
 
+function getActiveElement(): HTMLElement | null {
+  const root = dialogRef.value?.getRootNode();
+  let active: Element | null =
+    root && "activeElement" in root
+      ? (root as Document | ShadowRoot).activeElement
+      : document.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active instanceof HTMLElement ? active : null;
+}
+
+function requestConfirm(config: PendingConfirm): void {
+  confirmTrigger = getActiveElement();
+  pendingConfirm.value = config;
+  void nextTick(() => {
+    confirmCancelRef.value?.focus();
+  });
+}
+
+function restoreConfirmFocus(): void {
+  const target = confirmTrigger;
+  confirmTrigger = null;
+  void nextTick(() => {
+    const canFocus = Boolean(
+      target &&
+      target.isConnected &&
+      dialogRef.value?.contains(target) &&
+      !target.matches(":disabled")
+    );
+    (canFocus ? target : closeRef.value)?.focus();
+  });
+}
+
+function cancelPending(): void {
+  if (!pendingConfirm.value) return;
+  pendingConfirm.value = null;
+  restoreConfirmFocus();
+}
+
+function confirmPending(): void {
+  const current = pendingConfirm.value;
+  if (!current) return;
+  pendingConfirm.value = null;
+  current.onConfirm();
+  restoreConfirmFocus();
+}
+
 function close(): void {
+  pendingConfirm.value = null;
   emit("close");
 }
 
+function handleDialogEscape(): void {
+  if (pendingConfirm.value) {
+    cancelPending();
+    return;
+  }
+  close();
+}
+
 function clearCategory(category: SettingsCategory): void {
+  if (category.id === "favorites") {
+    requestConfirm({
+      message: `确定清空全部 ${favorites.value.length} 位收藏？此操作不可撤销。`,
+      confirmLabel: "确认清空",
+      onConfirm: () => {
+        clearFavorites();
+        removeLocalDataCategory("favorites");
+        inventoryVersion.value += 1;
+        setNotice("已清空收藏");
+      }
+    });
+    return;
+  }
+  pendingConfirm.value = null;
   switch (category.id) {
     case "battle":
       clearBattleFeedCache();
       clearBattleDetailCache();
       setNotice("已清理战绩内存缓存");
-      break;
-    case "favorites":
-      if (!window.confirm(`清空全部 ${favorites.value.length} 位收藏？`)) return;
-      clearFavorites();
-      removeLocalDataCategory("favorites");
-      setNotice("已清空收藏");
       break;
     case "recent":
       clearRecentPlayers();
@@ -205,18 +287,23 @@ function clearCategory(category: SettingsCategory): void {
 }
 
 function clearAll(): void {
-  if (!window.confirm("确定清空全部本地数据？收藏、最近查看、搜索历史和缓存都会删除，且不可撤销。")) return;
-  clearBattleFeedCache();
-  clearBattleDetailCache();
-  clearAramggCache();
-  clearAramggApiKey();
-  clearStaticDataCache();
-  clearFavorites();
-  clearRecentPlayers();
-  clearSearchHistory();
-  removeAllLocalData();
-  inventoryVersion.value += 1;
-  setNotice("已清空全部本地数据");
+  requestConfirm({
+    message: "确定清空全部本地数据？收藏、最近查看、搜索历史和缓存都会删除，且不可撤销。",
+    confirmLabel: "确认清空",
+    onConfirm: () => {
+      clearBattleFeedCache();
+      clearBattleDetailCache();
+      clearAramggCache();
+      clearAramggApiKey();
+      clearStaticDataCache();
+      clearFavorites();
+      clearRecentPlayers();
+      clearSearchHistory();
+      removeAllLocalData();
+      inventoryVersion.value += 1;
+      setNotice("已清空全部本地数据");
+    }
+  });
 }
 
 async function copyDiagnostics(): Promise<void> {
@@ -231,6 +318,6 @@ async function copyDiagnostics(): Promise<void> {
 useDialogFocus({
   dialogRef,
   initialFocusRef: closeRef,
-  onClose: close
+  onClose: handleDialogEscape
 });
 </script>

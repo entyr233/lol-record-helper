@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, nextTick, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import AppHeader from "../src/components/AppHeader.vue";
 import FavoritesManager from "../src/components/FavoritesManager.vue";
 import SettingsPanel from "../src/components/SettingsPanel.vue";
 import { favoriteKey, useFavorites } from "../src/composables/useFavorites";
@@ -281,5 +282,78 @@ describe("overlay 与 Shadow DOM 内层模态框焦点与 Esc 协作", () => {
     expect(closed).toHaveBeenCalledTimes(1);
 
     app.unmount();
+  });
+
+  it("Shadow DOM 内 AppHeader 收藏浮层支持外部点击与 Esc 收起，不误关外层浮层", async () => {
+    useFavorites().toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/", name: "bind-area", component: { template: "<div />" } },
+        { path: "/area/:area", name: "area", component: { template: "<div />" } },
+        { path: "/summary/:area/:accountType/:id", name: "summary", component: { template: "<div />" } },
+        { path: "/aram", name: "aram", component: { template: "<div />" } },
+        { path: "/search/:nickname", name: "search", component: { template: "<div />" } }
+      ]
+    });
+    await router.push("/");
+    await router.isReady();
+
+    let shadowRoot: ShadowRoot | null = null;
+    window.LolTft = {
+      mountLolTft({ host }: { host: HTMLElement }) {
+        const shadow = host.attachShadow({ mode: "open" });
+        shadowRoot = shadow;
+        const container = document.createElement("div");
+        shadow.appendChild(container);
+        const app = createApp(AppHeader);
+        app.use(router);
+        app.mount(container);
+        return {
+          unmount() {
+            app.unmount();
+            container.remove();
+          }
+        };
+      }
+    };
+
+    panel = createPanel(vi.fn(), vi.fn());
+    await panel.openPanel();
+    await nextTick();
+
+    const style = document.getElementById("lol-tft-entry-style")!.textContent!;
+    expect(style).toContain("#lol-tft-overlay-head{display:flex;flex:none;align-items:center;gap:12px;padding:5px 14px;");
+    expect(style).toContain(".lol-tft-overlay-close{padding:3px 10px;");
+
+    const details = shadowRoot!.querySelector<HTMLDetailsElement>(".header-favorites")!;
+    const summary = shadowRoot!.querySelector<HTMLElement>(".header-favorites > summary")!;
+    const favOpenBtn = shadowRoot!.querySelector<HTMLButtonElement>(".favorite-open")!;
+    const settingsBtn = shadowRoot!.querySelector<HTMLButtonElement>(".header-settings-link")!;
+
+    // 展开后点击浮层内部保持打开
+    details.open = true;
+    favOpenBtn.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    await nextTick();
+    expect(details.open).toBe(true);
+
+    // 点击 Shadow DOM 内浮层外部，通过 composedPath 收起
+    settingsBtn.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    await nextTick();
+    expect(details.open).toBe(false);
+
+    // 展开后按 Esc：只收起收藏浮层并将焦点还给 summary，外层 #lol-tft-overlay 保持打开
+    details.open = true;
+    favOpenBtn.focus();
+    favOpenBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }));
+    await nextTick();
+    expect(details.open).toBe(false);
+    expect(document.getElementById("lol-tft-overlay")).not.toBeNull();
+    expect(getDeepActiveElement()).toBe(summary);
+
+    // 再次按 Esc：收藏浮层已关闭，才关闭外层 #lol-tft-overlay 并回到入口按钮
+    summary.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }));
+    expect(document.getElementById("lol-tft-overlay")).toBeNull();
+    expect(document.activeElement).toBe(launcher);
   });
 });

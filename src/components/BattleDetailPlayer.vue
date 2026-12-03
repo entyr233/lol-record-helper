@@ -93,11 +93,10 @@
           <GameIcon kind="champion-spell" id="passive" :champion-id="player.championId" />
           <span class="cast-key">被</span>
         </span>
-        <span v-for="(spell, i) in activeSpells" :key="spell.key" class="cast">
+        <span v-for="spell in activeSpells" :key="spell.key" class="cast">
           <GameIcon kind="champion-spell" :id="spell.key" :champion-id="player.championId" />
           <span class="cast-key">{{ spell.label }}</span>
           <span class="cast-count">{{ spell.count ?? "-" }}</span>
-          <span class="cast-order">{{ i + 1 }}</span>
         </span>
       </span>
     </template>

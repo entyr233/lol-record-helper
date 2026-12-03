@@ -1,6 +1,16 @@
 <template>
   <div class="battle-detail">
-    <p v-if="loading" class="state-text">加载对局详情…</p>
+    <div v-if="loading" class="detail-skeleton" role="status" aria-label="加载对局详情…">
+      <span class="sr-only">加载对局详情…</span>
+      <div v-for="teamIdx in 2" :key="teamIdx" class="detail-skeleton-team">
+        <div v-for="rowIdx in 5" :key="rowIdx" class="detail-skeleton-row">
+          <span class="skeleton-block detail-skeleton-avatar"></span>
+          <span class="skeleton-line detail-skeleton-bar detail-skeleton-bar--name"></span>
+          <span class="skeleton-line detail-skeleton-bar detail-skeleton-bar--stat"></span>
+          <span class="skeleton-line detail-skeleton-bar detail-skeleton-bar--items"></span>
+        </div>
+      </div>
+    </div>
     <div v-else-if="error" class="state-text state-text--error detail-error">
       <p class="detail-error-title">{{ toErrorMessage(error) }}</p>
       <p class="detail-error-hint">{{ errorHint }}</p>

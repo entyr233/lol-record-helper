@@ -470,4 +470,27 @@ describe("BattleDetail 摘要身份一致", () => {
     expect(wrapper.find(".detail-damage-legend").exists()).toBe(false);
     wrapper.unmount();
   });
+
+  it("详情加载中展示无障碍骨架屏，加载完成后切换为正文", async () => {
+    let resolve!: (value: GetBattleDetailResponse) => void;
+    getBattleDetailMock.mockImplementation(() => new Promise((done) => { resolve = done; }));
+    const wrapper = await mountDetail();
+
+    const skeleton = wrapper.get(".detail-skeleton");
+    expect(skeleton.attributes("role")).toBe("status");
+    expect(skeleton.attributes("aria-label")).toBe("加载对局详情…");
+    expect(skeleton.get(".sr-only").text()).toBe("加载对局详情…");
+    expect(skeleton.findAll(".detail-skeleton-team")).toHaveLength(2);
+    expect(skeleton.findAll(".detail-skeleton-row")).toHaveLength(10);
+    expect(skeleton.findAll(".detail-skeleton-avatar")).toHaveLength(10);
+    expect(skeleton.findAll(".detail-skeleton-bar--name")).toHaveLength(10);
+    expect(skeleton.findAll(".detail-skeleton-bar--stat")).toHaveLength(10);
+    expect(skeleton.findAll(".detail-skeleton-bar--items")).toHaveLength(10);
+
+    resolve(makeResponse("openid-blue"));
+    await flushPromises();
+    expect(wrapper.find(".detail-skeleton").exists()).toBe(false);
+    expect(wrapper.get(".detail-summary-name").text()).toBe("蓝方玩家");
+    wrapper.unmount();
+  });
 });

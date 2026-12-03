@@ -319,4 +319,121 @@ describe("海克斯数据视图", () => {
       window.matchMedia = originalMatchMedia;
     }
   });
+
+  it("页面主标题使用 h1，榜单顶部渲染对齐的可排序列头而非旧提示文本", () => {
+    const wrapper = mount(AramView);
+    const title = wrapper.get("h1.page-title");
+    expect(title.text()).toBe("海克斯数据");
+    expect(wrapper.find(".aram-columns-hint").exists()).toBe(false);
+
+    const head = wrapper.get(".aram-table-head");
+    expect(head.attributes("role")).toBe("group");
+    expect(head.attributes("aria-label")).toBe("榜单排序");
+    expect(head.element.nextElementSibling?.classList.contains("aram-table")).toBe(true);
+
+    const sortButtons = head.findAll("button.aram-sort-btn");
+    expect(sortButtons).toHaveLength(3);
+    expect(sortButtons[0].text()).toBe("胜率↓");
+    expect(sortButtons[0].classes()).toContain("aram-sort-btn--active");
+    expect(sortButtons[0].attributes("aria-pressed")).toBe("true");
+    expect(sortButtons[1].text()).toBe("选取率");
+    expect(sortButtons[1].attributes("aria-pressed")).toBe("false");
+    expect(sortButtons[2].text()).toBe("强度");
+    expect(sortButtons[2].attributes("aria-pressed")).toBe("false");
+    wrapper.unmount();
+  });
+
+  it("支持按胜率、选取率、强度排序并切换升降序，缺失数据始终排在底部", async () => {
+    const baseAugment = overview.augments[0];
+    const baseStats = baseAugment.stats!;
+    __setAramggOverviewForTest({
+      ...overview,
+      augments: [
+        { ...baseAugment, id: 1, name: "甲-高胜低选", stats: { ...baseStats, winRate: 0.56, pickRate: 0.05, tier: 2 } },
+        { ...baseAugment, id: 2, name: "乙-中胜高选", stats: { ...baseStats, winRate: 0.52, pickRate: 0.2, tier: 1 } },
+        { ...baseAugment, id: 3, name: "丙-低胜中选", stats: { ...baseStats, winRate: 0.48, pickRate: 0.12, tier: 5 } },
+        { ...baseAugment, id: 4, name: "丁-缺失统计", stats: null }
+      ]
+    });
+
+    const wrapper = mount(AramView);
+    const rowNames = () => wrapper.findAll(".aram-row .aram-name b").map((node) => node.text());
+    const [winRateBtn, pickRateBtn, tierBtn] = wrapper.findAll(".aram-table-head button.aram-sort-btn");
+
+    // 默认按胜率降序
+    expect(rowNames()).toEqual(["甲-高胜低选", "乙-中胜高选", "丙-低胜中选", "丁-缺失统计"]);
+    expect(winRateBtn.get(".aram-sort-arrow").text()).toBe("↓");
+
+    // 再次点击胜率切换为升序，缺失数据仍在底部
+    await winRateBtn.trigger("click");
+    expect(rowNames()).toEqual(["丙-低胜中选", "乙-中胜高选", "甲-高胜低选", "丁-缺失统计"]);
+    expect(winRateBtn.get(".aram-sort-arrow").text()).toBe("↑");
+
+    // 切换到选取率默认降序
+    await pickRateBtn.trigger("click");
+    expect(rowNames()).toEqual(["乙-中胜高选", "丙-低胜中选", "甲-高胜低选", "丁-缺失统计"]);
+    expect(pickRateBtn.attributes("aria-pressed")).toBe("true");
+    expect(winRateBtn.attributes("aria-pressed")).toBe("false");
+    expect(pickRateBtn.get(".aram-sort-arrow").text()).toBe("↓");
+
+    // 再次点击选取率切换为升序，缺失数据仍在底部
+    await pickRateBtn.trigger("click");
+    expect(rowNames()).toEqual(["甲-高胜低选", "丙-低胜中选", "乙-中胜高选", "丁-缺失统计"]);
+    expect(pickRateBtn.get(".aram-sort-arrow").text()).toBe("↑");
+
+    // 切换到强度默认升序（强度 1 最强）
+    await tierBtn.trigger("click");
+    expect(rowNames()).toEqual(["乙-中胜高选", "甲-高胜低选", "丙-低胜中选", "丁-缺失统计"]);
+    expect(tierBtn.attributes("aria-pressed")).toBe("true");
+    expect(tierBtn.get(".aram-sort-arrow").text()).toBe("↑");
+
+    // 再次点击强度切换为降序，缺失数据仍在底部
+    await tierBtn.trigger("click");
+    expect(rowNames()).toEqual(["丙-低胜中选", "甲-高胜低选", "乙-中胜高选", "丁-缺失统计"]);
+    expect(tierBtn.get(".aram-sort-arrow").text()).toBe("↓");
+
+    // 从强度切回胜率恢复默认降序
+    await winRateBtn.trigger("click");
+    expect(rowNames()).toEqual(["甲-高胜低选", "乙-中胜高选", "丙-低胜中选", "丁-缺失统计"]);
+    expect(winRateBtn.get(".aram-sort-arrow").text()).toBe("↓");
+
+    wrapper.unmount();
+  });
+
+  it("同值按胜率降序、强度升序、中文名兜底，英雄榜同样按列头排序且缺失值置底", async () => {
+    const baseChamp = overview.champions[0];
+    const baseStats = baseChamp.stats!;
+    __setAramggOverviewForTest({
+      ...overview,
+      champions: [
+        { ...baseChamp, id: 1, name: "亚索", stats: { ...baseStats, tier: 2, winRate: 0.52, pickRate: 0.15 } },
+        { ...baseChamp, id: 2, name: "安妮", stats: { ...baseStats, tier: 1, winRate: 0.52, pickRate: 0.15 } },
+        { ...baseChamp, id: 5, name: "艾希", stats: { ...baseStats, tier: 1, winRate: 0.52, pickRate: 0.15 } },
+        { ...baseChamp, id: 3, name: "提莫", stats: { ...baseStats, tier: 1, winRate: 0.55, pickRate: 0.1 } },
+        { ...baseChamp, id: 4, name: "卡尔玛", stats: { ...baseStats, tier: null, winRate: 0.6, pickRate: null } }
+      ]
+    });
+
+    const wrapper = mount(AramView);
+    await wrapper.findAll("button").find((item) => item.text() === "英雄榜")!.trigger("click");
+    const rowNames = () => wrapper.findAll(".aram-row .aram-name b").map((node) => node.text());
+    const [, pickRateBtn, tierBtn] = wrapper.findAll(".aram-table-head button.aram-sort-btn");
+
+    // 默认胜率降序：同胜率按强度升序，再按中文名排序
+    expect(rowNames()).toEqual(["卡尔玛", "提莫", "艾希", "安妮", "亚索"]);
+
+    // 切换到强度升序：同为 tier 1 按胜率降序，胜率相同按中文名排序，缺失 tier 即使胜率最高也在底部
+    await tierBtn.trigger("click");
+    expect(rowNames()).toEqual(["提莫", "艾希", "安妮", "亚索", "卡尔玛"]);
+
+    // 强度降序：tier 2 排前，缺失 tier 依然在底部
+    await tierBtn.trigger("click");
+    expect(rowNames()).toEqual(["亚索", "提莫", "艾希", "安妮", "卡尔玛"]);
+
+    // 选取率降序：同选取率且同胜率时按强度升序再按中文名排序，缺失 pickRate 置底
+    await pickRateBtn.trigger("click");
+    expect(rowNames()).toEqual(["艾希", "安妮", "亚索", "提莫", "卡尔玛"]);
+
+    wrapper.unmount();
+  });
 });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import FavoritesManager from "../src/components/FavoritesManager.vue";
@@ -32,6 +32,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -210,6 +212,103 @@ describe("FavoritesManager 收藏管理", () => {
     const editingFocusables = getFocusableElements(dialog);
     expect(editingFocusables.some((el) => el.classList.contains("favorites-manager-inline-input"))).toBe(true);
     expect(editingFocusables.some((el) => disabledArrows.some((d) => d.element === el))).toBe(false);
+
+    wrapper.unmount();
+  });
+
+  it("清空全部与解散分组采用行内确认且按 Esc 先取消确认不关闭弹窗", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const { favorites, toggle, setGroup } = useFavorites();
+    toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
+    setGroup([favoriteKey({ area: 1, accountType: "2", id: "10" })], "车队");
+
+    const wrapper = await mountManager({ attachTo: document.body });
+
+    // 解散分组触发行内确认
+    const dissolveBtn = wrapper.findAll<HTMLButtonElement>(".favorites-manager-group-head button").find((b) => b.text() === "解散分组")!;
+    dissolveBtn.element.focus();
+    await dissolveBtn.trigger("click");
+    await flushPromises();
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(wrapper.find(".inline-confirm[role='alertdialog']").exists()).toBe(true);
+    expect(favorites.value[0]?.group).toBe("车队");
+    expect(document.activeElement).toBe(wrapper.get(".inline-confirm-cancel").element);
+
+    // 按 Esc 先取消行内确认，不关闭收藏管理弹窗
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(wrapper.find(".inline-confirm").exists()).toBe(false);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(favorites.value[0]?.group).toBe("车队");
+    expect(document.activeElement).toBe(dissolveBtn.element);
+
+    // 确认解散分组
+    await dissolveBtn.trigger("click");
+    await flushPromises();
+    await wrapper.get(".inline-confirm-ok").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-confirm").exists()).toBe(false);
+    expect(favorites.value[0]?.group).toBeUndefined();
+
+    // 清空全部触发行内确认，取消保留数据，确认后清空
+    const clearAllBtn = wrapper.findAll(".favorites-manager-foot button").find((b) => b.text() === "清空全部")!;
+    await clearAllBtn.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-confirm[role='alertdialog']").exists()).toBe(true);
+
+    await wrapper.get(".inline-confirm-cancel").trigger("click");
+    await flushPromises();
+    expect(favorites.value).toHaveLength(1);
+
+    await clearAllBtn.trigger("click");
+    await flushPromises();
+    await wrapper.get(".inline-confirm-ok").trigger("click");
+    await flushPromises();
+    expect(favorites.value).toEqual([]);
+    expect(wrapper.text()).toContain("已清空全部收藏");
+
+    wrapper.unmount();
+  });
+
+  it("批量删除提供 5 秒内撤销，恢复原有分组/备注/置顶，超时后按钮消失", async () => {
+    vi.useFakeTimers();
+    const { favorites, toggle, update } = useFavorites();
+    toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
+    update(favoriteKey({ area: 1, accountType: "2", id: "10" }), { group: "车队", note: "双排", pinned: true });
+    toggle({ name: "乙", area: 2, accountType: "1", id: "11" });
+
+    const wrapper = await mountManager({ attachTo: document.body });
+
+    await wrapper.find(".favorites-manager-select-all input").setValue(true);
+    const removeSelected = wrapper.findAll(".favorites-manager-foot button").find((b) => b.text().includes("删除选中"))!;
+    await removeSelected.trigger("click");
+    await flushPromises();
+
+    expect(favorites.value).toEqual([]);
+    const undoBtn = wrapper.find(".favorites-manager-notice .inline-undo-btn");
+    expect(undoBtn.exists()).toBe(true);
+
+    // 5 秒内点击撤销，完整恢复两条收藏及其元数据
+    await undoBtn.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-undo-btn").exists()).toBe(false);
+    expect(favorites.value).toHaveLength(2);
+    expect(favorites.value.find((entry) => entry.name === "甲")).toMatchObject({
+      group: "车队",
+      note: "双排",
+      pinned: true
+    });
+
+    // 再次批量删除并超过 5 秒：撤销按钮自动消失
+    await wrapper.find(".favorites-manager-select-all input").setValue(true);
+    await removeSelected.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-undo-btn").exists()).toBe(true);
+
+    vi.advanceTimersByTime(5000);
+    await flushPromises();
+    expect(wrapper.find(".inline-undo-btn").exists()).toBe(false);
 
     wrapper.unmount();
   });

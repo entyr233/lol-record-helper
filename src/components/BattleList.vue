@@ -75,7 +75,7 @@
           </p>
         </div>
 
-        <div class="battle-list-detail">
+        <div ref="detailEl" class="battle-list-detail">
           <button ref="backButton" type="button" class="battle-back" @click="returnToList">← 返回对局列表</button>
           <BattleDetail
             v-if="selectedGameId"
@@ -128,6 +128,7 @@ const emit = defineEmits<{
 }>();
 
 const listRoot = ref<HTMLElement | null>(null);
+const detailEl = ref<HTMLElement | null>(null);
 const isDetailOpen = ref(false);
 const backButton = ref<HTMLButtonElement | null>(null);
 let listScrollTop = 0;
@@ -250,7 +251,25 @@ const selectedQueueId = computed(() => {
   return source?.game_queue_id;
 });
 
-/** 选中对局后，宽屏保留列表键盘操作，窄屏把焦点交给详情返回入口。 */
+/** 中等单列布局（761px–1199px，返回按钮隐藏）下，若详情顶部不在可视区则滚入视野。 */
+function scrollDetailIntoViewIfNeeded(): void {
+  if (typeof window === "undefined" || window.innerWidth > 1199) return;
+  const detail = detailEl.value;
+  if (!detail || typeof detail.scrollIntoView !== "function") return;
+  const container = listRoot.value?.closest<HTMLElement>(".lol-tft-main");
+  const containerRect = container?.getBoundingClientRect();
+  const hasContainerBox = Boolean(containerRect && containerRect.height > 0);
+  const visibleTop = hasContainerBox ? Math.max(0, containerRect!.top) : 0;
+  const visibleBottom = hasContainerBox ? Math.min(window.innerHeight, containerRect!.bottom) : window.innerHeight;
+  if (visibleBottom <= visibleTop) return;
+  const rect = detail.getBoundingClientRect();
+  if (rect.top < visibleTop || rect.top >= visibleBottom) {
+    const prefersReducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    detail.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "start" });
+  }
+}
+
+/** 选中对局后，宽屏保留列表键盘操作，中等单列滚入详情，窄屏把焦点交给详情返回入口。 */
 async function onSelect(gameId: string): Promise<void> {
   focusedBattle.value = null;
   select(gameId);
@@ -260,9 +279,10 @@ async function onSelect(gameId: string): Promise<void> {
   await nextTick();
   if (backButton.value?.getClientRects().length) {
     backButton.value.focus();
-    backButton.value.scrollIntoView({ block: "start" });
+    backButton.value.scrollIntoView?.({ block: "start" });
   } else {
     listEl.value?.focus({ preventScroll: true });
+    scrollDetailIntoViewIfNeeded();
   }
 }
 

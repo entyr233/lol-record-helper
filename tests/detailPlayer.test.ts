@@ -192,6 +192,19 @@ describe("BattleDetailPlayer 悬浮说明", () => {
     const titles = wrapper.findAll(".dp-stat").map((stat) => stat.attributes("title"));
     expect(titles).toEqual(["击杀/死亡/助攻", "伤害占团队比例", "补刀/经济"]);
   });
+
+  it("技能模式展示技能施放次数，不渲染误导性的静态 cast-order 序号", () => {
+    const player = makePlayer({ spell1Cast: 217, spell2Cast: 64, spell3Cast: 42, spell4Cast: 12 });
+    const wrapper = mount(BattleDetailPlayer, {
+      props: { player, players: [player], mode: "技能" },
+      global: { stubs: STUBS }
+    });
+
+    expect(wrapper.find(".cast-order").exists()).toBe(false);
+    expect(wrapper.findAll(".cast-key").map((el) => el.text())).toEqual(["被", "Q", "W", "E", "R"]);
+    expect(wrapper.findAll(".cast-count").slice(-4).map((el) => el.text())).toEqual(["217", "64", "42", "12"]);
+    wrapper.unmount();
+  });
 });
 
 describe("BattleDetailPlayer 缺失字段（partial）", () => {

@@ -124,4 +124,67 @@ describe("AppHeader 区服同步与收藏交互", () => {
     expect(wrapper!.find(".favorites-manager").exists()).toBe(false);
     expect(document.activeElement).toBe(summary);
   });
+
+  it("点击外部关闭收藏浮层，点击内部保持展开；按 Esc 逐层收起且焦点回到 summary", async () => {
+    const { toggle, update } = useFavorites();
+    toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
+    update(favoriteKey({ area: 1, accountType: "2", id: "10" }), { note: "原备注" });
+
+    await renderHeaderAndLanding();
+    const details = wrapper!.get<HTMLDetailsElement>(".header-favorites").element;
+    const summary = wrapper!.get<HTMLElement>(".header-favorites > summary").element;
+    details.open = true;
+
+    // 点击浮层内部不关闭
+    wrapper!.get(".favorite-open").element.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    await flushPromises();
+    expect(details.open).toBe(true);
+
+    // 点击外部关闭收藏浮层
+    wrapper!.get(".header-settings-link").element.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    await flushPromises();
+    expect(details.open).toBe(false);
+
+    // 再次展开并进入备注编辑：第 1 次 Esc 只退出编辑，第 2 次 Esc 收起浮层并聚焦 summary，均不冒泡到 document
+    details.open = true;
+    const docKeydown = vi.fn();
+    document.addEventListener("keydown", docKeydown);
+    try {
+      await wrapper!.get(".favorite-note-edit").trigger("click");
+      await flushPromises();
+      const input = wrapper!.get<HTMLInputElement>(".favorite-note-input").element;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await flushPromises();
+      expect(wrapper!.find(".favorite-note-input").exists()).toBe(false);
+      expect(details.open).toBe(true);
+      expect(docKeydown).not.toHaveBeenCalled();
+
+      wrapper!.get(".favorite-note-edit").element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await flushPromises();
+      expect(details.open).toBe(false);
+      expect(document.activeElement).toBe(summary);
+      expect(docKeydown).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", docKeydown);
+    }
+  });
+
+  it("搜索框关键字随路由同步：进入搜索页回填，离开搜索页清空", async () => {
+    const router = await renderHeaderAndLanding();
+    const searchInput = wrapper!.get<HTMLInputElement>(".header-search input[type='search']");
+
+    await searchInput.setValue("测试玩家");
+    await wrapper!.get(".header-search").trigger("submit");
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("search");
+    expect(searchInput.element.value).toBe("测试玩家");
+
+    await router.push({ name: "search", params: { nickname: "另一位玩家" } });
+    await flushPromises();
+    expect(searchInput.element.value).toBe("另一位玩家");
+
+    await router.push({ name: "aram" });
+    await flushPromises();
+    expect(searchInput.element.value).toBe("");
+  });
 });

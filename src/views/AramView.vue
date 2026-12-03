@@ -2,7 +2,7 @@
   <div class="page page--summary aram-page">
     <div class="aram-header">
       <div class="aram-heading">
-        <p class="page-title">海克斯数据</p>
+        <h1 class="page-title">海克斯数据</h1>
         <p v-if="overview" class="aram-meta">
           ARAMGG · 补丁 {{ overview.gamePatch }} · 数据版本 {{ overview.dataVersion }}
           <template v-if="statsDate"> · 统计 {{ statsDate }}</template>
@@ -88,9 +88,30 @@
 
     <div class="aram-layout">
       <Panel :title="tab === 'augments' ? '强化榜' : '英雄榜'" class="aram-list-panel">
-        <template #title-expand>
-          <span class="aram-columns-hint">胜率 / 选取率 / 强度</span>
-        </template>
+        <div class="aram-table-head" role="group" aria-label="榜单排序">
+          <span class="aram-head-spacer" aria-hidden="true"></span>
+          <button
+            type="button"
+            class="aram-sort-btn aram-sort-btn--num"
+            :class="{ 'aram-sort-btn--active': sortKey === 'winRate' }"
+            :aria-pressed="sortKey === 'winRate'"
+            @click="toggleSort('winRate')"
+          >胜率<span v-if="sortKey === 'winRate'" class="aram-sort-arrow" aria-hidden="true">{{ sortDir === 'desc' ? '↓' : '↑' }}</span></button>
+          <button
+            type="button"
+            class="aram-sort-btn aram-sort-btn--num"
+            :class="{ 'aram-sort-btn--active': sortKey === 'pickRate' }"
+            :aria-pressed="sortKey === 'pickRate'"
+            @click="toggleSort('pickRate')"
+          >选取率<span v-if="sortKey === 'pickRate'" class="aram-sort-arrow" aria-hidden="true">{{ sortDir === 'desc' ? '↓' : '↑' }}</span></button>
+          <button
+            type="button"
+            class="aram-sort-btn aram-sort-btn--tier"
+            :class="{ 'aram-sort-btn--active': sortKey === 'tier' }"
+            :aria-pressed="sortKey === 'tier'"
+            @click="toggleSort('tier')"
+          >强度<span v-if="sortKey === 'tier'" class="aram-sort-arrow" aria-hidden="true">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button>
+        </div>
         <div class="aram-table" role="group" :aria-label="tab === 'augments' ? '强化榜单' : '英雄榜单'">
           <button
             v-for="(item, index) in rows"
@@ -228,15 +249,22 @@ import {
   setAramggApiKey,
   type AramggAugment,
   type AramggChampion,
-  type AramggChampionDetail
+  type AramggChampionDetail,
+  type AramggStats
 } from "../api/aramgg";
 import { useAramgg } from "../composables/useAramgg";
+
+type AramSortKey = "winRate" | "pickRate" | "tier";
+type AramSortDir = "desc" | "asc";
+type AramSortableItem = { name: string; stats: AramggStats | null };
 
 const { overview, loading, error, ensure } = useAramgg();
 
 const tab = ref<"augments" | "champions">("augments");
 const rarityFilter = ref<"all" | "prismatic" | "gold" | "silver">("all");
 const query = ref("");
+const sortKey = ref<AramSortKey>("winRate");
+const sortDir = ref<AramSortDir>("desc");
 const selectedAugmentId = ref<number | null>(null);
 const selectedChampionId = ref<number | null>(null);
 const detailPanelRef = ref<InstanceType<typeof Panel> | null>(null);
@@ -289,12 +317,48 @@ const statsDate = computed(() => {
   return first?.stats?.date ?? "";
 });
 
-// 排序只依赖榜单，输入时仅筛选已排序结果。
-const sortedAugments = computed(() => [...(overview.value?.augments ?? [])].sort((a, b) =>
-  (b.stats?.winRate ?? -1) - (a.stats?.winRate ?? -1) ||
-  (a.stats?.tier ?? 99) - (b.stats?.tier ?? 99) || a.name.localeCompare(b.name, "zh-CN")));
-const sortedChampions = computed(() => [...(overview.value?.champions ?? [])].sort((a, b) =>
-  (b.stats?.winRate ?? -1) - (a.stats?.winRate ?? -1)));
+function toggleSort(key: AramSortKey): void {
+  if (sortKey.value === key) {
+    sortDir.value = sortDir.value === "desc" ? "asc" : "desc";
+    return;
+  }
+  sortKey.value = key;
+  sortDir.value = key === "tier" ? "asc" : "desc";
+}
+
+function getStatValue(item: AramSortableItem, key: AramSortKey): number | null {
+  const value = item.stats?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function compareStat(a: number | null, b: number | null, dir: AramSortDir): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  if (a === b) return 0;
+  return dir === "desc" ? b - a : a - b;
+}
+
+function compareAramItems(a: AramSortableItem, b: AramSortableItem, key: AramSortKey, dir: AramSortDir): number {
+  return (
+    compareStat(getStatValue(a, key), getStatValue(b, key), dir) ||
+    compareStat(getStatValue(a, "winRate"), getStatValue(b, "winRate"), "desc") ||
+    compareStat(getStatValue(a, "tier"), getStatValue(b, "tier"), "asc") ||
+    a.name.localeCompare(b.name, "zh-CN")
+  );
+}
+
+// 排序只依赖榜单与排序状态，输入时仅筛选已排序结果。
+const sortedAugments = computed(() => {
+  const key = sortKey.value;
+  const dir = sortDir.value;
+  return [...(overview.value?.augments ?? [])].sort((a, b) => compareAramItems(a, b, key, dir));
+});
+const sortedChampions = computed(() => {
+  const key = sortKey.value;
+  const dir = sortDir.value;
+  return [...(overview.value?.champions ?? [])].sort((a, b) => compareAramItems(a, b, key, dir));
+});
 const searchText = computed(() => query.value.trim().toLowerCase());
 const augmentRows = computed(() => sortedAugments.value.filter(item =>
   (rarityFilter.value === "all" || item.rarityName === rarityFilter.value) && item.name.toLowerCase().includes(searchText.value)));

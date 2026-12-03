@@ -3,6 +3,7 @@ import { ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BindAreaView from "../src/views/BindAreaView.vue";
+import Panel from "../src/components/Panel.vue";
 import type { FavoriteEntry } from "../src/composables/useFavorites";
 import { getSelfUinFromCookie, hasLoginState } from "../src/utils/wegameLogin";
 
@@ -40,6 +41,7 @@ afterEach(() => wrapper?.unmount());
 describe("绑定大区入口", () => {
   it("未选择大区时禁用个人战绩入口，并展示内置大区选择与常用大区快捷按钮", async () => {
     await render();
+    expect(wrapper!.get(".page-title").element.tagName).toBe("H1");
     expect(wrapper!.get(".landing-primary").attributes("disabled")).toBeDefined();
     expect((wrapper!.get(".landing-area-select").element as HTMLSelectElement).value).toBe("");
     expect(wrapper!.text()).toContain("请选择大区");
@@ -117,5 +119,16 @@ describe("绑定大区入口", () => {
     await flushPromises();
     expect(router.currentRoute.value.name).toBe("search");
     expect(router.currentRoute.value.params.nickname).toBe("玩家乙");
+  });
+
+  it("Panel 标题默认渲染语义化 h2，并支持切换 h3", () => {
+    const defaultPanel = mount(Panel, { props: { title: "玩家总览" } });
+    expect(defaultPanel.get(".panel-title-text").element.tagName).toBe("H2");
+    expect(defaultPanel.get(".panel-title-text").text()).toBe("玩家总览");
+    defaultPanel.unmount();
+
+    const subPanel = mount(Panel, { props: { title: "次级区块", headingTag: "h3" } });
+    expect(subPanel.get(".panel-title-text").element.tagName).toBe("H3");
+    subPanel.unmount();
   });
 });

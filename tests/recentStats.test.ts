@@ -436,6 +436,51 @@ describe("RecentStats 交互", () => {
     } finally { wrapper.unmount(); }
   });
 
+  it("常用英雄按钮高亮当前筛选并支持点击切换取消筛选", async () => {
+    mockPages([
+      battle(1, { champion_id: 17, win: "Win" }),
+      battle(2, { champion_id: 17, win: "Fail" }),
+      battle(3, { champion_id: 22, win: "Win" })
+    ]);
+    const wrapper = render({ activeChampion: 17 });
+    try {
+      await flushPromises();
+      const buttons = wrapper.findAll(".recent-champ");
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0]!.classes()).toContain("recent-champ--active");
+      expect(buttons[0]!.attributes("aria-pressed")).toBe("true");
+      expect(buttons[0]!.attributes("title")).toContain("点击取消筛选");
+      expect(buttons[1]!.classes()).not.toContain("recent-champ--active");
+      expect(buttons[1]!.attributes("aria-pressed")).toBe("false");
+      expect(buttons[1]!.attributes("title")).toContain("点击筛选该英雄战绩");
+
+      await buttons[0]!.trigger("click");
+      await buttons[1]!.trigger("click");
+      expect(wrapper.emitted("filterChampion")).toEqual([[null], [22]]);
+    } finally { wrapper.unmount(); }
+  });
+
+  it("移动端详细统计折叠按钮默认折叠并可展开/收起", async () => {
+    const wrapper = render();
+    try {
+      await flushPromises();
+      const toggle = wrapper.get(".recent-analysis-toggle");
+      const grid = wrapper.get(".recent-analysis-grid");
+      expect(toggle.attributes("aria-expanded")).toBe("false");
+      expect(toggle.text()).toBe("展开详细统计（趋势 / 模式 / 组队 / 场均）");
+      expect(grid.classes()).toContain("recent-analysis-grid--mobile-collapsed");
+
+      await toggle.trigger("click");
+      expect(toggle.attributes("aria-expanded")).toBe("true");
+      expect(toggle.text()).toBe("收起详细统计");
+      expect(grid.classes()).not.toContain("recent-analysis-grid--mobile-collapsed");
+
+      await toggle.trigger("click");
+      expect(toggle.attributes("aria-expanded")).toBe("false");
+      expect(grid.classes()).toContain("recent-analysis-grid--mobile-collapsed");
+    } finally { wrapper.unmount(); }
+  });
+
   it("activeGameId 对应色块带 strip-block--cur 与 aria-pressed", async () => {
     const wrapper = render({ activeGameId: "g5" });
     try {

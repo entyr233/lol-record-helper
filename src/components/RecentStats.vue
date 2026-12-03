@@ -48,7 +48,13 @@
         </div>
         <span class="strip-end">最新 {{ stripNewestLabel }}</span>
       </div>
-      <div class="recent-analysis-grid">
+      <button
+        type="button"
+        class="recent-analysis-toggle"
+        :aria-expanded="mobileAnalysisOpen"
+        @click="mobileAnalysisOpen = !mobileAnalysisOpen"
+      >{{ mobileAnalysisOpen ? "收起详细统计" : "展开详细统计（趋势 / 模式 / 组队 / 场均）" }}</button>
+      <div class="recent-analysis-grid" :class="{ 'recent-analysis-grid--mobile-collapsed': !mobileAnalysisOpen }">
         <div v-if="trend.length" class="recent-side" :title="trendTitle">
           <p class="recent-side-title">胜率趋势（累计）</p>
           <div class="recent-trend">
@@ -77,8 +83,10 @@
         <div class="recent-champs">
           <span class="recent-champs-label">常用英雄（点击筛选）</span>
           <button v-for="c in topChampions" :key="c.id" type="button" class="recent-champ"
-            :title="c.count + '场 ' + c.wins + '胜 · 点击筛选该英雄战绩'"
-            @click="$emit('filterChampion', c.id)">
+            :class="{ 'recent-champ--active': activeChampion === c.id }"
+            :aria-pressed="activeChampion === c.id"
+            :title="c.count + '场 ' + c.wins + '胜 · ' + (activeChampion === c.id ? '点击取消筛选' : '点击筛选该英雄战绩')"
+            @click="$emit('filterChampion', activeChampion === c.id ? null : c.id)">
             <GameIcon kind="champion" :id="c.id" />
             <span class="recent-champ-meta">{{ c.count }}场 {{ c.wins }}胜</span>
           </button>
@@ -165,6 +173,7 @@ const DAY_MS = 86400000;
 
 /** 受控 prop 优先；父组件没接管时用内部状态，便于单独使用/测试 */
 const internalMode = ref<ModeFilter>(props.mode ?? "all");
+const mobileAnalysisOpen = ref(false);
 const selectedMode = computed<ModeFilter>(() => props.mode ?? internalMode.value);
 const selectedDays = computed<DaysFilter>(() => props.days ?? 0);
 /** 与对局列表共享同一份「当前玩家」的原始战绩页缓存与在途请求（键区分大区/账号类型/玩家） */

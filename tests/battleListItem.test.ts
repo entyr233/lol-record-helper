@@ -72,4 +72,22 @@ describe("BattleListItem", () => {
     expect(wrapper.text()).toContain("重开");
     expect(wrapper.classes()).toContain("remake");
   });
+
+  it("KDA 子文案显示实际 KDA 比值、零死亡 Perfect 与 0/0/0 兜底", () => {
+    const normal = mount(BattleListItem, { props: { battle: makeBattle({ kills: 8, deaths: 2, assists: 10 }), index: 0 } });
+    expect(normal.get(".battle-kda-sub").text()).toBe("9.00 KDA");
+    normal.unmount();
+
+    const fractional = mount(BattleListItem, { props: { battle: makeBattle({ kills: 5, deaths: 3, assists: 2 }), index: 1 } });
+    expect(fractional.get(".battle-kda-sub").text()).toBe("2.33 KDA");
+    fractional.unmount();
+
+    const perfect = mount(BattleListItem, { props: { battle: makeBattle({ kills: 0, deaths: 0, assists: 4 }), index: 2 } });
+    expect(perfect.get(".battle-kda-sub").text()).toBe("Perfect");
+    perfect.unmount();
+
+    const zero = mount(BattleListItem, { props: { battle: makeBattle({ kills: 0, deaths: 0, assists: 0 }), index: 3 } });
+    expect(zero.get(".battle-kda-sub").text()).toBe("0.00 KDA");
+    zero.unmount();
+  });
 });

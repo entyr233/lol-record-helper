@@ -8,10 +8,6 @@ import { useFavorites } from "../src/composables/useFavorites";
 import { useRecentPlayers } from "../src/composables/useRecentPlayers";
 import { useSearchHistory } from "../src/composables/useSearchHistory";
 
-function mockConfirm(): void {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
-}
-
 async function mountPanel(options: { attachTo?: HTMLElement } = {}) {
   const wrapper = mount(SettingsPanel, options.attachTo ? { attachTo: options.attachTo } : undefined);
   await flushPromises();
@@ -33,7 +29,6 @@ afterEach(() => {
 
 describe("SettingsPanel 设置与数据", () => {
   it("列出自管数据并单独清理搜索历史", async () => {
-    mockConfirm();
     useSearchHistory().remember("测试昵称");
     localStorage.setItem("unrelated-key", "keep");
     const wrapper = await mountPanel();
@@ -54,8 +49,46 @@ describe("SettingsPanel 设置与数据", () => {
     wrapper.unmount();
   });
 
-  it("清空全部会删掉自管数据，但保留无关存储", async () => {
-    mockConfirm();
+  it("清理收藏通过行内确认执行，按 Esc 先取消确认且不关闭面板", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    useFavorites().toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
+    const wrapper = await mountPanel({ attachTo: document.body });
+
+    const favRow = wrapper.findAll(".settings-row").find((item) => item.text().includes("收藏玩家"));
+    expect(favRow).toBeTruthy();
+    const clearBtn = favRow!.findAll("button").find((button) => button.text() === "清理")!;
+    clearBtn.element.focus();
+    await clearBtn.trigger("click");
+    await flushPromises();
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(wrapper.find(".inline-confirm[role='alertdialog']").exists()).toBe(true);
+    expect(useFavorites().favorites.value).toHaveLength(1);
+    expect(document.activeElement).toBe(wrapper.get(".inline-confirm-cancel").element);
+
+    // 按 Esc 先取消行内确认，不关闭弹窗，焦点回到触发按钮
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(wrapper.find(".inline-confirm").exists()).toBe(false);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(useFavorites().favorites.value).toHaveLength(1);
+    expect(document.activeElement).toBe(clearBtn.element);
+
+    // 再次点击并确认清空
+    await clearBtn.trigger("click");
+    await flushPromises();
+    await wrapper.get(".inline-confirm-ok").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find(".inline-confirm").exists()).toBe(false);
+    expect(useFavorites().favorites.value).toEqual([]);
+    expect(localStorage.getItem("lol-tft-favorites")).toBeNull();
+    expect(wrapper.text()).toContain("已清空收藏");
+    wrapper.unmount();
+  });
+
+  it("清空全部通过行内确认删掉自管数据，但保留无关存储", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
     useFavorites().toggle({ name: "甲", area: 1, accountType: "2", id: "10" });
     useRecentPlayers().remember({ name: "乙", area: 1, accountType: "2", id: "11" });
     useSearchHistory().remember("丙");
@@ -63,8 +96,24 @@ describe("SettingsPanel 设置与数据", () => {
     localStorage.setItem("unrelated-key", "keep");
     const wrapper = await mountPanel();
 
-    const clearAll = wrapper.findAll("button").find((button) => button.text() === "清空全部本地数据");
-    await clearAll!.trigger("click");
+    const clearAll = wrapper.findAll("button").find((button) => button.text() === "清空全部本地数据")!;
+    await clearAll.trigger("click");
+    await flushPromises();
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(wrapper.find(".inline-confirm[role='alertdialog']").exists()).toBe(true);
+    expect(useFavorites().favorites.value).toHaveLength(1);
+
+    // 点击取消保留全部数据
+    await wrapper.get(".inline-confirm-cancel").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-confirm").exists()).toBe(false);
+    expect(useFavorites().favorites.value).toHaveLength(1);
+
+    // 再次触发并确认清空
+    await clearAll.trigger("click");
+    await flushPromises();
+    await wrapper.get(".inline-confirm-ok").trigger("click");
     await flushPromises();
 
     expect(useFavorites().favorites.value).toEqual([]);
@@ -74,6 +123,7 @@ describe("SettingsPanel 设置与数据", () => {
     expect(localStorage.getItem("lol_tft:recent-players")).toBeNull();
     expect(localStorage.getItem("lol_tft:last-area")).toBeNull();
     expect(localStorage.getItem("unrelated-key")).toBe("keep");
+    expect(wrapper.text()).toContain("已清空全部本地数据");
     wrapper.unmount();
   });
 

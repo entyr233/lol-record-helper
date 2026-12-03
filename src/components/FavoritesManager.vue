@@ -36,7 +36,18 @@
         <input ref="fileInput" type="file" accept="application/json,.json" class="favorites-manager-file" hidden tabindex="-1" @change="onFileChange" />
       </div>
 
-      <p v-if="notice" class="favorites-manager-notice" role="status">{{ notice }}</p>
+      <div v-if="pendingConfirm" class="inline-confirm" role="alertdialog" :aria-label="pendingConfirm.message">
+        <span class="inline-confirm-text">{{ pendingConfirm.message }}</span>
+        <span class="inline-confirm-actions">
+          <button type="button" class="favorites-manager-mini inline-confirm-ok" @click="confirmPending">{{ pendingConfirm.confirmLabel }}</button>
+          <button ref="confirmCancelRef" type="button" class="favorites-manager-mini inline-confirm-cancel" @click="cancelPending">取消</button>
+        </span>
+      </div>
+
+      <p v-if="notice" class="favorites-manager-notice" role="status">
+        {{ notice }}
+        <button v-if="undoBatch" type="button" class="inline-undo-btn" @click="undoDelete">撤销</button>
+      </p>
 
       <div class="favorites-manager-body">
         <p v-if="!favorites.length" class="favorites-manager-empty">还没有收藏。在搜索结果或玩家资料页点击收藏按钮即可加入。</p>
@@ -179,7 +190,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import StarIcon from "./StarIcon.vue";
 import { getAreaName } from "../const/areas";
@@ -200,17 +211,28 @@ interface GroupView {
   entries: FavoriteEntry[];
 }
 
+interface PendingConfirm {
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
+const UNDO_TIMEOUT_MS = 5000;
+
 const emit = defineEmits<{ close: [] }>();
 const router = useRouter();
 const { favorites, remove, update, setGroup, renameGroup, deleteGroup, move, clear, exportData, importData } = useFavorites();
 
 const dialogRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);
+const confirmCancelRef = ref<HTMLButtonElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const query = ref("");
 const sortMode = ref<SortMode>(readStorage<SortMode>("favorites-sort", "manual"));
 const importMode = ref<FavoriteImportMode>("merge");
 const notice = ref("");
+const pendingConfirm = ref<PendingConfirm | null>(null);
+const undoBatch = ref<FavoriteEntry[] | null>(null);
 const selectedKeys = ref<string[]>([]);
 const collapsedGroups = ref<Record<string, boolean>>(readStorage<Record<string, boolean>>("favorites-collapsed", {}));
 const groupOrder = ref<string[]>(readStorage<string[]>("favorites-group-order", []));
@@ -221,6 +243,8 @@ const noteDraft = ref("");
 const renamingGroup = ref("");
 const renameGroupDraft = ref("");
 const draggingKey = ref("");
+let confirmTrigger: HTMLElement | null = null;
+let undoTimer: number | null = null;
 
 watch(sortMode, (value) => writeStorage("favorites-sort", value));
 watch(collapsedGroups, (value) => writeStorage("favorites-collapsed", value), { deep: true });
@@ -289,12 +313,81 @@ const allVisibleSelected = computed(() => {
   return sortedFavorites.value.every((entry) => selectedKeys.value.includes(favoriteKey(entry)));
 });
 
-function setNotice(message: string): void {
+function clearUndo(): void {
+  if (undoTimer !== null) {
+    window.clearTimeout(undoTimer);
+    undoTimer = null;
+  }
+  undoBatch.value = null;
+}
+
+function setNotice(message: string, keepUndo = false): void {
+  if (!keepUndo) clearUndo();
   notice.value = message;
 }
 
+function getActiveElement(): HTMLElement | null {
+  const root = dialogRef.value?.getRootNode();
+  let active: Element | null =
+    root && "activeElement" in root
+      ? (root as Document | ShadowRoot).activeElement
+      : document.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active instanceof HTMLElement ? active : null;
+}
+
+function requestConfirm(config: PendingConfirm): void {
+  editingGroupKey.value = "";
+  editingNoteKey.value = "";
+  renamingGroup.value = "";
+  confirmTrigger = getActiveElement();
+  pendingConfirm.value = config;
+  void nextTick(() => {
+    confirmCancelRef.value?.focus();
+  });
+}
+
+function restoreConfirmFocus(): void {
+  const target = confirmTrigger;
+  confirmTrigger = null;
+  void nextTick(() => {
+    const canFocus = Boolean(
+      target &&
+      target.isConnected &&
+      dialogRef.value?.contains(target) &&
+      !target.matches(":disabled")
+    );
+    (canFocus ? target : closeRef.value)?.focus();
+  });
+}
+
+function cancelPending(): void {
+  if (!pendingConfirm.value) return;
+  pendingConfirm.value = null;
+  restoreConfirmFocus();
+}
+
+function confirmPending(): void {
+  const current = pendingConfirm.value;
+  if (!current) return;
+  pendingConfirm.value = null;
+  current.onConfirm();
+  restoreConfirmFocus();
+}
+
 function close(): void {
+  pendingConfirm.value = null;
   emit("close");
+}
+
+function handleDialogEscape(): void {
+  if (pendingConfirm.value) {
+    cancelPending();
+    return;
+  }
+  close();
 }
 
 function isCollapsed(key: string): boolean {
@@ -365,18 +458,48 @@ function removeOne(entry: FavoriteEntry): void {
 }
 
 function removeSelected(): void {
-  for (const key of selectedKeys.value) remove(key);
-  const count = selectedKeys.value.length;
+  const keys = new Set(selectedKeys.value);
+  if (!keys.size) return;
+  const removed = favorites.value.filter((entry) => keys.has(favoriteKey(entry))).map((entry) => ({ ...entry }));
+  if (!removed.length) {
+    selectedKeys.value = [];
+    return;
+  }
+  pendingConfirm.value = null;
+  for (const entry of removed) remove(favoriteKey(entry));
   selectedKeys.value = [];
-  setNotice(`已删除 ${count} 条收藏`);
+  clearUndo();
+  undoBatch.value = removed;
+  undoTimer = window.setTimeout(() => {
+    undoTimer = null;
+    undoBatch.value = null;
+  }, UNDO_TIMEOUT_MS);
+  setNotice(`已删除 ${removed.length} 条收藏`, true);
+}
+
+function undoDelete(): void {
+  const batch = undoBatch.value;
+  clearUndo();
+  if (!batch?.length) return;
+  const result = importData(JSON.stringify(batch), "merge");
+  ensureGroupOrder();
+  setNotice(result.error ?? `已撤销删除，恢复 ${result.added} 条收藏`);
+  void nextTick(() => {
+    closeRef.value?.focus();
+  });
 }
 
 function clearAll(): void {
   if (!favorites.value.length) return;
-  if (!window.confirm(`确定清空全部 ${favorites.value.length} 条收藏？此操作不可撤销。`)) return;
-  clear();
-  selectedKeys.value = [];
-  setNotice("已清空全部收藏");
+  requestConfirm({
+    message: `确定清空全部 ${favorites.value.length} 条收藏？此操作不可撤销。`,
+    confirmLabel: "确认清空",
+    onConfirm: () => {
+      clear();
+      selectedKeys.value = [];
+      setNotice("已清空全部收藏");
+    }
+  });
 }
 
 function focusInlineInput(): void {
@@ -395,6 +518,7 @@ function restoreInlineFocus(host: HTMLElement | null, trigger: string): void {
 }
 
 function startGroupEdit(entry: FavoriteEntry): void {
+  pendingConfirm.value = null;
   editingGroupKey.value = favoriteKey(entry);
   groupDraft.value = entry.group || "";
   editingNoteKey.value = "";
@@ -420,6 +544,7 @@ function cancelGroupEdit(event?: Event): void {
 }
 
 function startNoteEdit(entry: FavoriteEntry): void {
+  pendingConfirm.value = null;
   editingNoteKey.value = favoriteKey(entry);
   noteDraft.value = entry.note || "";
   editingGroupKey.value = "";
@@ -448,6 +573,7 @@ function togglePinned(entry: FavoriteEntry): void {
 }
 
 function startRenameGroup(name: string): void {
+  pendingConfirm.value = null;
   renamingGroup.value = name;
   renameGroupDraft.value = name;
   editingGroupKey.value = "";
@@ -480,10 +606,15 @@ function cancelRenameGroup(event?: Event): void {
 }
 
 function removeGroup(name: string): void {
-  if (!window.confirm(`解散分组「${name}」？组内收藏会移到「未分组」，不会被删除。`)) return;
-  deleteGroup(name);
-  groupOrder.value = groupOrder.value.filter((item) => item !== name);
-  setNotice(`已解散分组：${name}`);
+  requestConfirm({
+    message: `解散分组「${name}」？组内收藏会移到「未分组」，不会被删除。`,
+    confirmLabel: "确认解散",
+    onConfirm: () => {
+      deleteGroup(name);
+      groupOrder.value = groupOrder.value.filter((item) => item !== name);
+      setNotice(`已解散分组：${name}`);
+    }
+  });
 }
 
 /** 手动顺序下，只在同一分组内找相邻项，避免跨组拖动。 */
@@ -570,9 +701,11 @@ async function onFileChange(event: Event): Promise<void> {
   }
 }
 
+onBeforeUnmount(clearUndo);
+
 useDialogFocus({
   dialogRef,
   initialFocusRef: closeRef,
-  onClose: close
+  onClose: handleDialogEscape
 });
 </script>
