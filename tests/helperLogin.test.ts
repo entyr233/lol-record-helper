@@ -262,4 +262,41 @@ describe("官方助手登录入口", () => {
     await nextTick();
     expect(root().querySelector(".panel-body")).not.toBeNull();
   });
+
+  it("提供持久化桥时，登录完成后先复查持久化再刷新页面，并支持面板内开关", async () => {
+    const order: string[] = [];
+    reload.mockImplementation(() => { order.push("reload"); });
+    const recheck = vi.fn(async () => { order.push("recheck"); });
+    let status = {
+      enabled: false,
+      expiresAtMs: null as number | null,
+      matchesCurrentAccount: false,
+      lastError: null as string | null,
+      retentionDays: 30
+    };
+    const enable = vi.fn(async () => {
+      status = { ...status, enabled: true, expiresAtMs: Date.UTC(2027, 0, 15, 0, 0, 0), matchesCurrentAccount: true };
+      return { ok: true, message: "已在此浏览器保存当前 WeGame 登录", status };
+    });
+    const disable = vi.fn(async () => {
+      status = { ...status, enabled: false, expiresAtMs: null, matchesCurrentAccount: false };
+      return { ok: true, message: "已关闭保持本机登录", status };
+    });
+
+    instance = mountHelperLogin({
+      loginPersistence: { getStatus: vi.fn(async () => status), enable, disable, recheck }
+    });
+    await flushPromises();
+    expect(root().textContent).toContain("保持本机登录：未开启");
+
+    root().querySelector<HTMLButtonElement>(".persist-actions button")!.click();
+    await flushPromises();
+    expect(enable).toHaveBeenCalledTimes(1);
+    expect(root().textContent).toContain("已开启");
+
+    loggedIn = true;
+    root().querySelector<HTMLButtonElement>(".actions button")!.click();
+    await flushPromises();
+    expect(order).toEqual(["recheck", "reload"]);
+  });
 });

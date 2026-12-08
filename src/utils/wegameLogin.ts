@@ -1,4 +1,5 @@
 import type { WeGameLoginSdk, WeGameLoginUser } from "../types/wegame-login";
+import { getLoginPersistenceApi, recheckLoginPersistence } from "./loginPersistence";
 
 function sdk(): WeGameLoginSdk | null {
   if (typeof window === "undefined") return null;
@@ -145,7 +146,13 @@ async function readAccount(options: LoginWaitOptions, waitForSession: boolean): 
         const user = await bounded(api.getLoginUser(), Math.min(deadline, Date.now() + 1000), options.signal,
           new LoginError("ACCOUNT_READ_FAILED", "读取登录账号失败，请点击重新读取账号重试。"));
         const uin = normalizeUin(user?.uin);
-        if (uin) return { uin };
+        if (uin) {
+          if (waitForSession && getLoginPersistenceApi()) {
+            await recheckLoginPersistence();
+            if (options.signal?.aborted) throw cancelled();
+          }
+          return { uin };
+        }
         error = new LoginError("ACCOUNT_UNAVAILABLE", "已登录，但尚未读取到账号，请点击重新读取账号重试。");
       }
     } catch (cause) {

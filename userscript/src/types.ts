@@ -1,10 +1,31 @@
+export interface LoginPersistenceStatus {
+  enabled: boolean;
+  expiresAtMs: number | null;
+  matchesCurrentAccount: boolean;
+  lastError: string | null;
+  retentionDays: number;
+}
+
+export interface LoginPersistenceActionResult {
+  ok: boolean;
+  message: string;
+  status: LoginPersistenceStatus;
+}
+
+export interface LoginPersistenceApi {
+  getStatus(): Promise<LoginPersistenceStatus>;
+  enable(): Promise<LoginPersistenceActionResult>;
+  disable(): Promise<LoginPersistenceActionResult>;
+  recheck(): Promise<void>;
+}
+
 export interface MountedUi {
   unmount(): void;
 }
 
 export interface UiLibrary {
-  mountLolTft(options: { host: HTMLElement }): MountedUi;
-  mountHelperLogin?: () => unknown;
+  mountLolTft(options: { host: HTMLElement; loginPersistence?: LoginPersistenceApi }): MountedUi;
+  mountHelperLogin?: (options?: { loginPersistence?: LoginPersistenceApi }) => unknown;
 }
 
 export interface PanelApi {

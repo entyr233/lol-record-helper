@@ -7,6 +7,7 @@ import SettingsPanel from "../src/components/SettingsPanel.vue";
 import { useFavorites } from "../src/composables/useFavorites";
 import { useRecentPlayers } from "../src/composables/useRecentPlayers";
 import { useSearchHistory } from "../src/composables/useSearchHistory";
+import { registerLoginPersistenceApi, type LoginPersistenceApi, type LoginPersistenceStatus } from "../src/utils/loginPersistence";
 
 async function mountPanel(options: { attachTo?: HTMLElement } = {}) {
   const wrapper = mount(SettingsPanel, options.attachTo ? { attachTo: options.attachTo } : undefined);
@@ -214,5 +215,65 @@ describe("SettingsPanel 设置与数据", () => {
     expect(document.activeElement).toBe(settingsBtn);
 
     wrapper.unmount();
+  });
+
+  it("传入登录持久化桥时，展示保持状态并支持在面板内开启与关闭", async () => {
+    let status: LoginPersistenceStatus = {
+      enabled: false,
+      expiresAtMs: null,
+      matchesCurrentAccount: false,
+      lastError: null,
+      retentionDays: 30
+    };
+    const api: LoginPersistenceApi = {
+      getStatus: vi.fn(async () => status),
+      enable: vi.fn(async () => {
+        status = {
+          enabled: true,
+          expiresAtMs: Date.UTC(2027, 0, 15, 12, 0, 0),
+          matchesCurrentAccount: true,
+          lastError: null,
+          retentionDays: 30
+        };
+        return { ok: true, message: "已在此浏览器保存当前 WeGame 登录，最多 30 天。", status };
+      }),
+      disable: vi.fn(async () => {
+        status = {
+          enabled: false,
+          expiresAtMs: null,
+          matchesCurrentAccount: false,
+          lastError: null,
+          retentionDays: 30
+        };
+        return { ok: true, message: "已关闭保持本机登录。", status };
+      }),
+      recheck: vi.fn(async () => undefined)
+    };
+    const unregister = registerLoginPersistenceApi(api);
+    try {
+      const wrapper = await mountPanel();
+      expect(wrapper.text()).toContain("登录状态保持");
+      expect(wrapper.text()).toContain("未开启");
+
+      const enableBtn = wrapper.findAll("button").find((button) => button.text().includes("开启保持登录"))!;
+      await enableBtn.trigger("click");
+      await flushPromises();
+
+      expect(api.enable).toHaveBeenCalledTimes(1);
+      expect(wrapper.text()).toContain("已开启");
+      expect(wrapper.text()).toContain("已在此浏览器保存当前 WeGame 登录");
+      expect(wrapper.find(".settings-diagnostic").text()).toContain("保持本机登录: 已开启");
+
+      const disableBtn = wrapper.findAll("button").find((button) => button.text() === "关闭保持")!;
+      await disableBtn.trigger("click");
+      await flushPromises();
+
+      expect(api.disable).toHaveBeenCalledTimes(1);
+      expect(wrapper.text()).toContain("未开启");
+      expect(wrapper.text()).toContain("已关闭保持本机登录");
+      wrapper.unmount();
+    } finally {
+      unregister();
+    }
   });
 });

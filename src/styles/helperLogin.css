@@ -99,6 +99,27 @@ button {
 button:disabled { opacity: .6; cursor: default; }
 a { color: #d8bd7e; }
 .refresh { margin-top: 8px; }
+.persist-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #2f3844;
+}
+.persist-line {
+  margin: 0 0 6px;
+  color: #9aa4b2;
+  font-size: 12px;
+}
+.persist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.persist-message {
+  margin: 6px 0 0;
+  color: #9aa4b2;
+  font-size: 12px;
+  line-height: 1.5;
+}
 .hint {
   color: #9aa4b2;
   font-size: 12px;

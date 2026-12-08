@@ -3017,6 +3017,19 @@ summary:focus-visible,
   color: var(--text-muted);
   font-size: 12px;
 }
+.settings-status-badge {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.settings-status-badge--active {
+  color: var(--accent-gold);
+  font-weight: 600;
+}
+.settings-error {
+  margin: 4px 0 8px;
+  color: var(--color-loss);
+  font-size: 12px;
+}
 .settings-row {
   display: flex;
   align-items: center;

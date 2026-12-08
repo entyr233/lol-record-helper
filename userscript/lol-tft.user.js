@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LOL 战绩助手
 // @namespace    mscststs
-// @version      2.24.2
+// @version      2.25.0
 // @description  LOL 战绩助手：英雄联盟国服战绩查询，支持官方助手登录、大区切换与掌盟详情回退
 // @author       mscststs
 // @homepage     https://github.com/entyr233/lol-record-helper
@@ -23,7 +23,7 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        unsafeWindow
-// @resource     lol-tft-ui https://github.com/entyr233/lol-record-helper/releases/download/v2.24.2/lol-tft-ui.js
+// @resource     lol-tft-ui https://github.com/entyr233/lol-record-helper/releases/download/v2.25.0/lol-tft-ui.js
 // @connect      mlol.qt.qq.com
 // @connect      lol.qq.com
 // @connect      game.gtimg.cn
@@ -55,11 +55,14 @@
   // userscript/src/rememberLogin.ts
   var LOGIN_RETENTION_DAYS = 30;
   var retentionSeconds = LOGIN_RETENTION_DAYS * 24 * 60 * 60;
+  var delayedRecheckMs = 400;
   var preferenceKey = "wegame-remember-login";
   var otherLoginNames = [
     "tgp_id",
     "skey",
     "p_skey",
+    "pt2gguin",
+    "pt4_token",
     "tgp_biz_ticket",
     "tgp_bind_ticket",
     "tgp_user_type",
@@ -67,43 +70,247 @@
     "client_type",
     "region"
   ];
+  var watchedLoginCookieNames = /* @__PURE__ */ new Set(["tgp_ticket", "uin", "p_uin", ...otherLoginNames]);
   var sameSiteAttribute = { no_restriction: "None", strict: "Strict", lax: "Lax" };
   function canRememberLoginHere() {
     return isWeGameHost() && location.protocol === "https:" && window.top === window;
   }
-  async function rememberLogin() {
-    if (!canRememberLoginHere()) return "请在 WeGame 官网打开此菜单。";
+  var lastRecheckError = null;
+  function readAccountIdFromDocumentCookie() {
+    if (typeof document === "undefined" || typeof document.cookie !== "string") return null;
+    for (const name of ["uin", "p_uin"]) {
+      const match = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]*)"));
+      if (!match) continue;
+      let raw = match[1];
+      try {
+        raw = decodeURIComponent(raw);
+      } catch (e) {
+      }
+      if (/^o?0*[1-9]\d*$/.test(raw)) return raw.replace(/^o?0*/, "");
+    }
+    return null;
+  }
+  async function readValidPreference() {
+    var _a;
+    if (!canRememberLoginHere() || typeof GM === "undefined" || !(GM == null ? void 0 : GM.getValue)) return null;
+    const saved = await GM.getValue(preferenceKey, null);
+    const now = Math.floor(Date.now() / 1e3);
+    if (!saved || typeof saved.accountId !== "string" || !/^[1-9]\d*$/.test(saved.accountId) || !Number.isSafeInteger(saved.expiresAtSeconds) || saved.expiresAtSeconds <= now || saved.expiresAtSeconds > now + retentionSeconds) {
+      if (saved) await ((_a = GM.setValue) == null ? void 0 : _a.call(GM, preferenceKey, null));
+      return null;
+    }
+    return saved;
+  }
+  async function rememberLoginDetailed() {
+    if (!canRememberLoginHere()) return { ok: false, message: "请在 WeGame 官网打开此菜单。" };
     const expiresAtSeconds = Math.floor(Date.now() / 1e3) + retentionSeconds;
     const result = await saveLoginUntil(expiresAtSeconds);
-    if ("error" in result) return result.error;
+    if ("error" in result) {
+      lastRecheckError = result.error;
+      return { ok: false, message: result.error };
+    }
+    lastRecheckError = null;
     let message = "已在此浏览器保存当前 WeGame 登录，最多 " + LOGIN_RETENTION_DAYS + " 天。";
     if (result.earliestExpirySeconds < expiresAtSeconds) {
       const date = new Date(result.earliestExpirySeconds * 1e3).toLocaleString("zh-CN");
       message += "部分已有登录 Cookie 最早于 " + date + " 到期，沿用其原有期限。";
     }
     const fallback = message + "管理器无法记住此设置，官网重新签发会话 Cookie 后请再次点选菜单。";
-    if (typeof GM === "undefined" || !(GM == null ? void 0 : GM.getValue) || !GM.setValue) return fallback;
+    if (typeof GM === "undefined" || !(GM == null ? void 0 : GM.getValue) || !GM.setValue) return { ok: true, message: fallback };
     try {
       await GM.setValue(preferenceKey, { accountId: result.accountId, expiresAtSeconds });
     } catch (e) {
-      return fallback;
+      return { ok: true, message: fallback };
     }
-    return message + "官方票据提前失效时需重新登录。";
+    if (!startObservingLoginUpdates()) {
+      return { ok: true, message: message + "当前浏览器仅在打开或切回页面时复查登录。官网提前使票据失效时需重新登录。" };
+    }
+    return { ok: true, message: message + "官方票据提前失效时需重新登录。" };
+  }
+  async function rememberLogin() {
+    return (await rememberLoginDetailed()).message;
+  }
+  async function getLoginPersistenceStatus() {
+    var _a;
+    const baseStatus = {
+      enabled: false,
+      expiresAtMs: null,
+      matchesCurrentAccount: false,
+      lastError: lastRecheckError,
+      retentionDays: LOGIN_RETENTION_DAYS
+    };
+    try {
+      const saved = await readValidPreference();
+      if (!saved) {
+        stopObservingLoginUpdates();
+        return baseStatus;
+      }
+      let currentAccountId = readAccountIdFromDocumentCookie();
+      if (!currentAccountId && typeof GM !== "undefined" && ((_a = GM == null ? void 0 : GM.cookie) == null ? void 0 : _a.list)) {
+        const url = location.origin + "/api/v1/wegame.pallas.game.LolBattle/GetSummonerInfo";
+        const accountCookies = (await Promise.all([GM.cookie.list({ url, name: "uin" }), GM.cookie.list({ url, name: "p_uin" })])).flat();
+        const account = accountCookies.find((cookie) => /^o?0*[1-9]\d*$/.test(cookie.value));
+        if (account) currentAccountId = account.value.replace(/^o?0*/, "");
+      }
+      return {
+        enabled: true,
+        expiresAtMs: saved.expiresAtSeconds * 1e3,
+        matchesCurrentAccount: currentAccountId !== null && currentAccountId === saved.accountId,
+        lastError: lastRecheckError,
+        retentionDays: LOGIN_RETENTION_DAYS
+      };
+    } catch (e) {
+      return baseStatus;
+    }
+  }
+  async function enableLoginPersistence() {
+    const result = await rememberLoginDetailed();
+    return { ok: result.ok, message: result.message, status: await getLoginPersistenceStatus() };
+  }
+  async function disableLoginPersistence() {
+    stopObservingLoginUpdates();
+    lastRecheckError = null;
+    if (typeof GM !== "undefined" && (GM == null ? void 0 : GM.setValue)) {
+      try {
+        await GM.setValue(preferenceKey, null);
+      } catch (e) {
+        return {
+          ok: false,
+          message: "管理器存储不可用，未能关闭保持本机登录设置。",
+          status: await getLoginPersistenceStatus()
+        };
+      }
+    }
+    return {
+      ok: true,
+      message: "已关闭保持本机登录。现有登录状态不会被清除，将在原期限或注销后失效。",
+      status: await getLoginPersistenceStatus()
+    };
+  }
+  function createLoginPersistenceApi() {
+    return {
+      getStatus: getLoginPersistenceStatus,
+      enable: enableLoginPersistence,
+      disable: disableLoginPersistence,
+      recheck: recheckRememberedLogin
+    };
+  }
+  var responseObserver;
+  var messageListener;
+  var cookieStoreListener;
+  var observedCookieStore;
+  var delayedRecheckTimer;
+  function getCookieStore() {
+    const candidate = globalThis.cookieStore;
+    if (candidate && typeof candidate.addEventListener === "function" && typeof candidate.removeEventListener === "function") {
+      return candidate;
+    }
+    return void 0;
+  }
+  function scheduleDelayedRecheck() {
+    if (delayedRecheckTimer !== void 0) clearTimeout(delayedRecheckTimer);
+    delayedRecheckTimer = setTimeout(() => {
+      delayedRecheckTimer = void 0;
+      void recheckRememberedLogin();
+    }, delayedRecheckMs);
+  }
+  function triggerObservedRecheck() {
+    void recheckRememberedLogin();
+    scheduleDelayedRecheck();
+  }
+  function stopObservingLoginUpdates() {
+    if (delayedRecheckTimer !== void 0) {
+      clearTimeout(delayedRecheckTimer);
+      delayedRecheckTimer = void 0;
+    }
+    if (responseObserver) {
+      responseObserver.disconnect();
+      responseObserver = void 0;
+    }
+    if (messageListener && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("message", messageListener);
+      messageListener = void 0;
+    }
+    if (cookieStoreListener && observedCookieStore) {
+      try {
+        observedCookieStore.removeEventListener("change", cookieStoreListener);
+      } catch (e) {
+      }
+      cookieStoreListener = void 0;
+      observedCookieStore = void 0;
+    }
+  }
+  function startObservingLoginUpdates() {
+    var _a;
+    let hasResourceObserver = Boolean(responseObserver);
+    if (!responseObserver && typeof PerformanceObserver !== "undefined" && ((_a = PerformanceObserver.supportedEntryTypes) == null ? void 0 : _a.includes("resource")) !== false) {
+      const originPrefix = location.origin + "/";
+      try {
+        const observer = new PerformanceObserver((batch) => {
+          const hasWeGameResponse = batch.getEntries().some((entry) => {
+            const { initiatorType, name } = entry;
+            return (initiatorType === "fetch" || initiatorType === "xmlhttprequest") && name.startsWith(originPrefix);
+          });
+          if (hasWeGameResponse) triggerObservedRecheck();
+        });
+        observer.observe({ entryTypes: ["resource"] });
+        responseObserver = observer;
+        hasResourceObserver = true;
+      } catch (e) {
+      }
+    }
+    if (!messageListener && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      messageListener = (event) => {
+        if (event.origin === location.origin && event.data === "wegame_login_finish") {
+          triggerObservedRecheck();
+        }
+      };
+      window.addEventListener("message", messageListener);
+    }
+    let hasCookieStoreObserver = Boolean(cookieStoreListener);
+    if (!cookieStoreListener) {
+      const store = getCookieStore();
+      if (store) {
+        try {
+          const listener = (event) => {
+            var _a2;
+            const hasSessionLoginCookie = (_a2 = event.changed) == null ? void 0 : _a2.some(
+              (cookie) => typeof cookie.name === "string" && watchedLoginCookieNames.has(cookie.name) && cookie.expires == null
+            );
+            if (hasSessionLoginCookie) void recheckRememberedLogin();
+          };
+          store.addEventListener("change", listener);
+          cookieStoreListener = listener;
+          observedCookieStore = store;
+          hasCookieStoreObserver = true;
+        } catch (e) {
+        }
+      }
+    }
+    return hasResourceObserver || hasCookieStoreObserver;
   }
   var rechecking = false;
+  var recheckPending = false;
   async function recheckRememberedLogin() {
-    var _a;
-    if (rechecking || !canRememberLoginHere() || document.visibilityState === "hidden" || typeof GM === "undefined" || !(GM == null ? void 0 : GM.getValue)) return;
+    if (!canRememberLoginHere() || typeof GM === "undefined" || !(GM == null ? void 0 : GM.getValue)) return;
+    if (rechecking) {
+      recheckPending = true;
+      return;
+    }
     rechecking = true;
     try {
-      const saved = await GM.getValue(preferenceKey, null);
-      if (!saved) return;
-      const now = Math.floor(Date.now() / 1e3);
-      if (typeof saved.accountId !== "string" || !/^[1-9]\d*$/.test(saved.accountId) || !Number.isSafeInteger(saved.expiresAtSeconds) || saved.expiresAtSeconds <= now || saved.expiresAtSeconds > now + retentionSeconds) {
-        await ((_a = GM.setValue) == null ? void 0 : _a.call(GM, preferenceKey, null));
-        return;
-      }
-      await saveLoginUntil(saved.expiresAtSeconds, saved.accountId);
+      do {
+        recheckPending = false;
+        const saved = await readValidPreference();
+        if (!saved) {
+          stopObservingLoginUpdates();
+          lastRecheckError = null;
+          continue;
+        }
+        startObservingLoginUpdates();
+        const result = await saveLoginUntil(saved.expiresAtSeconds, saved.accountId);
+        lastRecheckError = "error" in result ? result.error : null;
+      } while (recheckPending);
     } catch (e) {
     } finally {
       rechecking = false;
@@ -353,10 +560,10 @@
   }
   function createUiLoader(warn) {
     const UI_RESOURCE = "lol-tft-ui";
-    const UI_TAG = "v2.24.2";
+    const UI_TAG = "v2.25.0";
     const UI_URLS = buildUiUrls("entyr233/lol-record-helper", UI_TAG);
     const UI_URL = UI_URLS[0];
-    const UI_SHA256 = "45f78a372030c2e2cbb8b0b01975c627587aa67e3a24f71ab29d4578f7967afe";
+    const UI_SHA256 = "240458178fb0c4ec608e9276464ddc051fe652cec3d88b64c38191670fd33fa0";
     let libCache = null;
     let libPromise = null;
     function verifyAndEvaluate(text) {
@@ -485,8 +692,8 @@
   }
 
   // userscript/src/overlay.ts
-  function createPanel(log, warn) {
-    const VERSION = "2.24.2";
+  function createPanel(log, warn, loginPersistence) {
+    const VERSION = "2.25.0";
     const Z = "2147483000";
     const STYLE_ID = "lol-tft-entry-style";
     function officialHelperUrl() {
@@ -561,12 +768,14 @@
       const current = getLib();
       if (current && typeof current.mountHelperLogin === "function") {
         clearHelperLoadError();
-        current.mountHelperLogin();
+        current.mountHelperLogin(loginPersistence ? { loginPersistence } : void 0);
         return;
       }
       ensureLib().then(function(loaded) {
         clearHelperLoadError();
-        if (loaded && typeof loaded.mountHelperLogin === "function") loaded.mountHelperLogin();
+        if (loaded && typeof loaded.mountHelperLogin === "function") {
+          loaded.mountHelperLogin(loginPersistence ? { loginPersistence } : void 0);
+        }
       }).catch(function(error) {
         warn("助手面板 UI 加载失败：", error);
         showHelperLoadError(error);
@@ -749,7 +958,7 @@
       try {
         if (currentGeneration !== generation || overlay !== currentOverlay || !host.isConnected) return;
         host.textContent = "";
-        mounted = lib.mountLolTft({ host });
+        mounted = lib.mountLolTft(loginPersistence ? { host, loginPersistence } : { host });
         log("面板已挂载");
       } catch (error) {
         if (currentGeneration !== generation || overlay !== currentOverlay || !host.isConnected) return;
@@ -860,7 +1069,7 @@
 
   // userscript/src/shell.ts
   function startShell() {
-    const VERSION = "2.24.2";
+    const VERSION = "2.25.0";
     registerMenuCommands(() => openPanel());
     installHelperTgpBridge();
     if (isLolQqBridgeHost()) {
@@ -868,14 +1077,26 @@
       return;
     }
     if (window.top !== window) return;
-    if (canRememberLoginHere()) {
+    const loginPersistence = canRememberLoginHere() ? createLoginPersistenceApi() : void 0;
+    if (loginPersistence) {
       window.addEventListener("pageshow", recheckRememberedLogin);
-      document.addEventListener("visibilitychange", recheckRememberedLogin);
-      if (document.readyState === "complete") void recheckRememberedLogin();
+      window.addEventListener("pagehide", () => {
+        void recheckRememberedLogin();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") void recheckRememberedLogin();
+      });
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", () => {
+          void recheckRememberedLogin();
+        }, { once: true });
+      } else {
+        void recheckRememberedLogin();
+      }
     }
     const log = (...args) => console.log("[lol-tft] v" + VERSION, ...args);
     const warn = (...args) => console.warn("[lol-tft] v" + VERSION, ...args);
-    const panel = createPanel(log, warn);
+    const panel = createPanel(log, warn, loginPersistence);
     const { openPanel, closePanel } = panel;
     function expose() {
       const api = { version: VERSION, open: openPanel, close: closePanel };

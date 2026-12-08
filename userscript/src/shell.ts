@@ -1,6 +1,6 @@
 import { canUsePanelHere } from "./host";
 import { registerMenuCommands } from "./menu";
-import { canRememberLoginHere, recheckRememberedLogin } from "./rememberLogin";
+import { canRememberLoginHere, createLoginPersistenceApi, recheckRememberedLogin } from "./rememberLogin";
 import { installHelperTgpBridge, installBridge, isLolQqBridgeHost } from "./bridge";
 import { createPanel } from "./overlay";
 import { mountLauncher } from "./launcher";
@@ -11,14 +11,22 @@ function startShell(): void {
   installHelperTgpBridge();
   if (isLolQqBridgeHost()) { installBridge(); return; }
   if (window.top !== window) return;
-  if (canRememberLoginHere()) {
+  const loginPersistence = canRememberLoginHere() ? createLoginPersistenceApi() : undefined;
+  if (loginPersistence) {
     window.addEventListener("pageshow", recheckRememberedLogin);
-    document.addEventListener("visibilitychange", recheckRememberedLogin);
-    if (document.readyState === "complete") void recheckRememberedLogin();
+    window.addEventListener("pagehide", () => { void recheckRememberedLogin(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void recheckRememberedLogin();
+    });
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => { void recheckRememberedLogin(); }, { once: true });
+    } else {
+      void recheckRememberedLogin();
+    }
   }
   const log = (...args: unknown[]) => console.log("[lol-tft] v" + VERSION, ...args);
   const warn = (...args: unknown[]) => console.warn("[lol-tft] v" + VERSION, ...args);
-  const panel = createPanel(log, warn);
+  const panel = createPanel(log, warn, loginPersistence);
   const { openPanel, closePanel } = panel;
   /** 暴露到页面 window，便于在控制台手动调用排查：__LOL_TFT__.open() */
   function expose() {

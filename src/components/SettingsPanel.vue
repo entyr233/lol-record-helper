@@ -29,6 +29,32 @@
 
         <p v-if="notice" class="favorites-manager-notice" role="status">{{ notice }}</p>
 
+        <section v-if="loginPersistence" class="settings-section">
+          <div class="settings-section-head">
+            <h3>登录状态保持</h3>
+            <span class="settings-status-badge" :class="{ 'settings-status-badge--active': persistenceStatus?.enabled && persistenceStatus.matchesCurrentAccount }">
+              {{ persistenceBadgeText }}
+            </span>
+          </div>
+          <p class="settings-hint">{{ persistenceSummaryText }}</p>
+          <p v-if="persistenceStatus?.lastError" class="settings-error" role="alert">最近状态：{{ persistenceStatus.lastError }}</p>
+          <div class="settings-actions">
+            <button
+              type="button"
+              class="favorites-manager-action"
+              :disabled="persistenceBusy"
+              @click="enablePersistence"
+            >{{ persistenceEnableLabel }}</button>
+            <button
+              v-if="persistenceStatus?.enabled"
+              type="button"
+              class="favorites-manager-action"
+              :disabled="persistenceBusy"
+              @click="disablePersistence"
+            >关闭保持</button>
+          </div>
+        </section>
+
         <section class="settings-section">
           <div class="settings-section-head">
             <h3>本机数据</h3>
@@ -73,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { clearAramggApiKey, clearAramggCache, hasAramggApiKey, isAramggApiKeySessionOnly } from "../api/aramgg";
 import { clearStaticDataCache } from "../api/staticData";
 import { clearBattleFeedCache } from "../composables/useBattleFeed";
@@ -82,6 +108,7 @@ import { useDialogFocus } from "../composables/useDialogFocus";
 import { useFavorites } from "../composables/useFavorites";
 import { useRecentPlayers } from "../composables/useRecentPlayers";
 import { useSearchHistory } from "../composables/useSearchHistory";
+import { formatPersistenceDeadline, getLoginPersistenceApi, type LoginPersistenceStatus } from "../utils/loginPersistence";
 import {
   MEMORY_ONLY_CATEGORY,
   formatBytes,
@@ -116,6 +143,94 @@ const notice = ref("");
 const pendingConfirm = ref<PendingConfirm | null>(null);
 const inventoryVersion = ref(0);
 let confirmTrigger: HTMLElement | null = null;
+const loginPersistence = getLoginPersistenceApi();
+const persistenceStatus = ref<LoginPersistenceStatus | null>(null);
+const persistenceBusy = ref(false);
+let isUnmounted = false;
+
+const persistenceBadgeText = computed(() => {
+  if (!persistenceStatus.value) return "检查中…";
+  if (!persistenceStatus.value.enabled) return "未开启";
+  return persistenceStatus.value.matchesCurrentAccount ? "已开启" : "其他账号已开启";
+});
+
+const persistenceSummaryText = computed(() => {
+  const status = persistenceStatus.value;
+  if (!status) return "正在读取当前浏览器的保持本机登录状态…";
+  const days = status.retentionDays;
+  if (status.enabled && status.matchesCurrentAccount) {
+    return `已为当前账号开启保持本机登录，截止时间：${formatPersistenceDeadline(status.expiresAtMs)}。WeGame 更新会话 Cookie 时会自动续写（若官方票据提前失效或浏览器设置了关闭时清除 Cookie，仍需重新登录）。`;
+  }
+  if (status.enabled) {
+    return `已为其他账号开启保持本机登录（截止：${formatPersistenceDeadline(status.expiresAtMs)}）；当前未登录或已切换账号，可为当前账号重新保存 ${days} 天。`;
+  }
+  return `WeGame 默认使用会话 Cookie，关闭浏览器或关机后会退出登录。开启后可将当前账号会话延长至最多 ${days} 天。`;
+});
+
+const persistenceEnableLabel = computed(() => {
+  const days = persistenceStatus.value?.retentionDays ?? 30;
+  if (persistenceBusy.value) return "保存中…";
+  if (persistenceStatus.value?.enabled && persistenceStatus.value.matchesCurrentAccount) {
+    return `重新保存 ${days} 天`;
+  }
+  return `开启保持登录（${days} 天）`;
+});
+
+async function refreshPersistenceStatus(): Promise<void> {
+  if (!loginPersistence) return;
+  try {
+    const status = await loginPersistence.getStatus();
+    if (!isUnmounted) persistenceStatus.value = status;
+  } catch {
+    if (!isUnmounted) {
+      persistenceStatus.value = {
+        enabled: false,
+        expiresAtMs: null,
+        matchesCurrentAccount: false,
+        lastError: "读取保持登录状态失败，请检查脚本管理器存储权限。",
+        retentionDays: 30
+      };
+    }
+  }
+}
+
+async function enablePersistence(): Promise<void> {
+  if (!loginPersistence || persistenceBusy.value) return;
+  persistenceBusy.value = true;
+  try {
+    const result = await loginPersistence.enable();
+    if (isUnmounted) return;
+    persistenceStatus.value = result.status;
+    setNotice(result.message);
+  } catch {
+    if (!isUnmounted) setNotice("保存登录状态失败，请检查脚本的 WeGame Cookie 权限。");
+  } finally {
+    if (!isUnmounted) persistenceBusy.value = false;
+  }
+}
+
+async function disablePersistence(): Promise<void> {
+  if (!loginPersistence || persistenceBusy.value) return;
+  persistenceBusy.value = true;
+  try {
+    const result = await loginPersistence.disable();
+    if (isUnmounted) return;
+    persistenceStatus.value = result.status;
+    setNotice(result.message);
+  } catch {
+    if (!isUnmounted) setNotice("关闭保持本机登录失败，请重试。");
+  } finally {
+    if (!isUnmounted) persistenceBusy.value = false;
+  }
+}
+
+onMounted(() => {
+  void refreshPersistenceStatus();
+});
+
+onBeforeUnmount(() => {
+  isUnmounted = true;
+});
 
 const { favorites, clear: clearFavorites } = useFavorites();
 const { recentPlayers, clear: clearRecentPlayers } = useRecentPlayers();
@@ -138,9 +253,18 @@ const diagnostics = computed(() => {
   const lines = [
     "LOL 战绩助手 v" + version,
     "URL: " + location.href,
-    "UA: " + navigator.userAgent,
-    "本地数据:"
+    "UA: " + navigator.userAgent
   ];
+  if (loginPersistence) {
+    const status = persistenceStatus.value;
+    const summary = !status
+      ? "检查中"
+      : status.enabled
+        ? (status.matchesCurrentAccount ? "已开启" : "其他账号已开启") + "（至 " + formatPersistenceDeadline(status.expiresAtMs) + "）"
+        : "未开启";
+    lines.push("保持本机登录: " + summary);
+  }
+  lines.push("本地数据:");
   for (const category of categories.value) {
     lines.push("- " + category.label + ": " + formatBytes(category.bytes) + " / " + category.keys.length + " 个键");
   }

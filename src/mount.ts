@@ -4,12 +4,15 @@ import App from "./App.vue";
 import { createLolRouter } from "./router";
 import cssText from "./styles/app.css?inline";
 import { lastPayloads } from "./api/contracts";
+import { registerLoginPersistenceApi, type LoginPersistenceApi } from "./utils/loginPersistence";
 
 export interface MountOptions {
   /** 挂载宿主节点；不传则自己创建并附加到 body */
   host?: HTMLElement;
   /** 是否使用 Shadow DOM 隔离样式（默认 true，强烈建议保持） */
   shadow?: boolean;
+  /** 用户脚本壳提供的登录持久化桥，仅在 WeGame HTTPS 顶层页面传入 */
+  loginPersistence?: LoginPersistenceApi;
 }
 
 export interface MountedInstance {
@@ -43,6 +46,7 @@ export function mountLolTft(options: MountOptions = {}): MountedInstance {
   container.className = "lol-tft-container";
   root.appendChild(container);
 
+  const unregisterLoginPersistence = registerLoginPersistenceApi(options.loginPersistence);
   const app = createApp(App);
   const loginWait = new AbortController();
   const router = createLolRouter(loginWait.signal);
@@ -68,6 +72,7 @@ export function mountLolTft(options: MountOptions = {}): MountedInstance {
     host,
     unmount: () => {
       loginWait.abort();
+      unregisterLoginPersistence();
       app.unmount();
       // createWebHashHistory() 会注册 popstate/hashchange 监听；
       // 重复注入或测试中多次挂载时，不销毁会互相抢路由。

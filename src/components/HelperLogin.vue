@@ -26,6 +26,18 @@
         </div>
         <p v-if="loginError" role="alert">{{ loginError }}</p>
         <button type="button" class="refresh" :disabled="pending" @click="$emit('refresh')">已在官网完成登录，刷新此页</button>
+        <div v-if="loginPersistence" class="persist-box">
+          <p class="persist-line">
+            保持本机登录：<strong>{{ persistenceStateLabel }}</strong>
+          </p>
+          <div class="persist-actions">
+            <button type="button" :disabled="persistenceBusy || pending" @click="enablePersistence">
+              {{ persistenceBusy ? "保存中…" : persistenceStatus?.enabled && persistenceStatus.matchesCurrentAccount ? "续期 30 天" : "保持登录 30 天" }}
+            </button>
+            <button v-if="persistenceStatus?.enabled" type="button" :disabled="persistenceBusy || pending" @click="disablePersistence">关闭</button>
+          </div>
+          <p v-if="persistenceMessage" class="persist-message" role="status">{{ persistenceMessage }}</p>
+        </div>
       </section>
 
       <section class="area-block">
@@ -59,6 +71,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { areas } from "../const/areas";
 import { readStorage, writeStorage } from "../utils/storage";
 import { getSelfUinFromCookie, triggerLogin, waitForLogin } from "../utils/wegameLogin";
+import { formatPersistenceDeadline, getLoginPersistenceApi, type LoginPersistenceStatus } from "../utils/loginPersistence";
 import { useLoginAction } from "../composables/useLoginAction";
 
 const HOME_URL = "https://www.wegame.com.cn/home/";
@@ -66,6 +79,59 @@ const AREA_STORAGE_KEY = "lol-tft-helper-area";
 
 const emit = defineEmits<{ authenticated: []; refresh: [] }>();
 const { pending, loginError, run, cancel } = useLoginAction();
+const loginPersistence = getLoginPersistenceApi();
+const persistenceStatus = ref<LoginPersistenceStatus | null>(null);
+const persistenceBusy = ref(false);
+const persistenceMessage = ref("");
+let isUnmounted = false;
+
+const persistenceStateLabel = computed(() => {
+  const status = persistenceStatus.value;
+  if (!status) return "检查中…";
+  if (!status.enabled) return "未开启";
+  const deadline = formatPersistenceDeadline(status.expiresAtMs);
+  return status.matchesCurrentAccount ? `已开启（至 ${deadline}）` : "其他账号已开启";
+});
+
+async function refreshPersistenceStatus(): Promise<void> {
+  if (!loginPersistence) return;
+  try {
+    const status = await loginPersistence.getStatus();
+    if (!isUnmounted) persistenceStatus.value = status;
+  } catch {
+    /* 状态读取失败不阻断登录面板 */
+  }
+}
+
+async function enablePersistence(): Promise<void> {
+  if (!loginPersistence || persistenceBusy.value) return;
+  persistenceBusy.value = true;
+  try {
+    const result = await loginPersistence.enable();
+    if (isUnmounted) return;
+    persistenceStatus.value = result.status;
+    persistenceMessage.value = result.message;
+  } catch {
+    if (!isUnmounted) persistenceMessage.value = "未能保存登录状态，请检查脚本 Cookie 权限。";
+  } finally {
+    if (!isUnmounted) persistenceBusy.value = false;
+  }
+}
+
+async function disablePersistence(): Promise<void> {
+  if (!loginPersistence || persistenceBusy.value) return;
+  persistenceBusy.value = true;
+  try {
+    const result = await loginPersistence.disable();
+    if (isUnmounted) return;
+    persistenceStatus.value = result.status;
+    persistenceMessage.value = result.message;
+  } catch {
+    if (!isUnmounted) persistenceMessage.value = "未能关闭保持本机登录，请重试。";
+  } finally {
+    if (!isUnmounted) persistenceBusy.value = false;
+  }
+}
 
 const collapsed = ref(readStorage<boolean>("helper-collapsed", true));
 const pos = ref<{ x: number; y: number } | null>(readStorage<{ x: number; y: number } | null>("helper-pos", null));
@@ -154,6 +220,7 @@ function onViewportResize(): void {
 
 onMounted(() => {
   window.addEventListener("resize", onViewportResize);
+  void refreshPersistenceStatus();
   // frame.html 在普通浏览器里不会初始化登录用户：跳到标准助手页（官方云顶页已不再提供入口）
   if (!isStandardHelperPage() && !isWeGameClient()) {
     const suffix = currentPage() === "history" ? "#/life/history" : "#/life/overview";
@@ -165,6 +232,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  isUnmounted = true;
   window.removeEventListener("resize", onViewportResize);
   window.removeEventListener("pointermove", onDragMove);
   if (errorTimer) clearTimeout(errorTimer);

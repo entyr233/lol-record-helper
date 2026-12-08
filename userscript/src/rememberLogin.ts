@@ -1,8 +1,9 @@
-import type { LoginCookie } from "./types";
+import type { LoginCookie, LoginPersistenceActionResult, LoginPersistenceApi, LoginPersistenceStatus } from "./types";
 import { isWeGameHost } from "./host";
 
 export const LOGIN_RETENTION_DAYS = 30;
 const retentionSeconds = LOGIN_RETENTION_DAYS * 24 * 60 * 60;
+const delayedRecheckMs = 400;
 const preferenceKey = "wegame-remember-login";
 
 interface LoginPreference {
@@ -10,22 +11,67 @@ interface LoginPreference {
   expiresAtSeconds: number;
 }
 
+interface CookieChangeItemLike {
+  name?: string;
+  expires?: number | null;
+}
+
+interface CookieChangeEventLike {
+  changed?: readonly CookieChangeItemLike[];
+}
+
+interface CookieStoreLike {
+  addEventListener(type: "change", listener: (event: CookieChangeEventLike) => void): void;
+  removeEventListener(type: "change", listener: (event: CookieChangeEventLike) => void): void;
+}
+
 // 只查询 WeGame 登录和官方战绩请求使用的字段。
 const otherLoginNames = [
-  "tgp_id", "skey", "p_skey",
+  "tgp_id", "skey", "p_skey", "pt2gguin", "pt4_token",
   "tgp_biz_ticket", "tgp_bind_ticket", "tgp_user_type", "tgp_env", "client_type", "region"
 ];
+const watchedLoginCookieNames = new Set(["tgp_ticket", "uin", "p_uin", ...otherLoginNames]);
 const sameSiteAttribute = { no_restriction: "None", strict: "Strict", lax: "Lax" };
 
 export function canRememberLoginHere(): boolean {
   return isWeGameHost() && location.protocol === "https:" && window.top === window;
 }
 
-export async function rememberLogin(): Promise<string> {
-  if (!canRememberLoginHere()) return "请在 WeGame 官网打开此菜单。";
+let lastRecheckError: string | null = null;
+
+function readAccountIdFromDocumentCookie(): string | null {
+  if (typeof document === "undefined" || typeof document.cookie !== "string") return null;
+  for (const name of ["uin", "p_uin"]) {
+    const match = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]*)"));
+    if (!match) continue;
+    let raw = match[1];
+    try { raw = decodeURIComponent(raw); } catch { /* 使用原值校验 */ }
+    if (/^o?0*[1-9]\d*$/.test(raw)) return raw.replace(/^o?0*/, "");
+  }
+  return null;
+}
+
+async function readValidPreference(): Promise<LoginPreference | null> {
+  if (!canRememberLoginHere() || typeof GM === "undefined" || !GM?.getValue) return null;
+  const saved = await GM.getValue<LoginPreference | null>(preferenceKey, null);
+  const now = Math.floor(Date.now() / 1000);
+  if (!saved || typeof saved.accountId !== "string" || !/^[1-9]\d*$/.test(saved.accountId) ||
+      !Number.isSafeInteger(saved.expiresAtSeconds) || saved.expiresAtSeconds <= now || saved.expiresAtSeconds > now + retentionSeconds) {
+    if (saved) await GM.setValue?.(preferenceKey, null);
+    return null;
+  }
+  return saved;
+}
+
+async function rememberLoginDetailed(): Promise<{ ok: boolean; message: string }> {
+  if (!canRememberLoginHere()) return { ok: false, message: "请在 WeGame 官网打开此菜单。" };
   const expiresAtSeconds = Math.floor(Date.now() / 1000) + retentionSeconds;
   const result = await saveLoginUntil(expiresAtSeconds);
-  if ("error" in result) return result.error;
+  if ("error" in result) {
+    lastRecheckError = result.error;
+    return { ok: false, message: result.error };
+  }
+  lastRecheckError = null;
 
   let message = "已在此浏览器保存当前 WeGame 登录，最多 " + LOGIN_RETENTION_DAYS + " 天。";
   if (result.earliestExpirySeconds < expiresAtSeconds) {
@@ -33,29 +79,216 @@ export async function rememberLogin(): Promise<string> {
     message += "部分已有登录 Cookie 最早于 " + date + " 到期，沿用其原有期限。";
   }
   const fallback = message + "管理器无法记住此设置，官网重新签发会话 Cookie 后请再次点选菜单。";
-  if (typeof GM === "undefined" || !GM?.getValue || !GM.setValue) return fallback;
+  if (typeof GM === "undefined" || !GM?.getValue || !GM.setValue) return { ok: true, message: fallback };
   try {
     await GM.setValue(preferenceKey, { accountId: result.accountId, expiresAtSeconds } satisfies LoginPreference);
   } catch {
-    return fallback;
+    return { ok: true, message: fallback };
   }
-  return message + "官方票据提前失效时需重新登录。";
+  if (!startObservingLoginUpdates()) {
+    return { ok: true, message: message + "当前浏览器仅在打开或切回页面时复查登录。官网提前使票据失效时需重新登录。" };
+  }
+  return { ok: true, message: message + "官方票据提前失效时需重新登录。" };
+}
+
+export async function rememberLogin(): Promise<string> {
+  return (await rememberLoginDetailed()).message;
+}
+
+export async function getLoginPersistenceStatus(): Promise<LoginPersistenceStatus> {
+  const baseStatus: LoginPersistenceStatus = {
+    enabled: false,
+    expiresAtMs: null,
+    matchesCurrentAccount: false,
+    lastError: lastRecheckError,
+    retentionDays: LOGIN_RETENTION_DAYS
+  };
+  try {
+    const saved = await readValidPreference();
+    if (!saved) {
+      stopObservingLoginUpdates();
+      return baseStatus;
+    }
+    let currentAccountId = readAccountIdFromDocumentCookie();
+    if (!currentAccountId && typeof GM !== "undefined" && GM?.cookie?.list) {
+      const url = location.origin + "/api/v1/wegame.pallas.game.LolBattle/GetSummonerInfo";
+      const accountCookies = (await Promise.all([GM.cookie.list({ url, name: "uin" }), GM.cookie.list({ url, name: "p_uin" })])).flat();
+      const account = accountCookies.find(cookie => /^o?0*[1-9]\d*$/.test(cookie.value));
+      if (account) currentAccountId = account.value.replace(/^o?0*/, "");
+    }
+    return {
+      enabled: true,
+      expiresAtMs: saved.expiresAtSeconds * 1000,
+      matchesCurrentAccount: currentAccountId !== null && currentAccountId === saved.accountId,
+      lastError: lastRecheckError,
+      retentionDays: LOGIN_RETENTION_DAYS
+    };
+  } catch {
+    return baseStatus;
+  }
+}
+
+export async function enableLoginPersistence(): Promise<LoginPersistenceActionResult> {
+  const result = await rememberLoginDetailed();
+  return { ok: result.ok, message: result.message, status: await getLoginPersistenceStatus() };
+}
+
+export async function disableLoginPersistence(): Promise<LoginPersistenceActionResult> {
+  stopObservingLoginUpdates();
+  lastRecheckError = null;
+  if (typeof GM !== "undefined" && GM?.setValue) {
+    try {
+      await GM.setValue(preferenceKey, null);
+    } catch {
+      return {
+        ok: false,
+        message: "管理器存储不可用，未能关闭保持本机登录设置。",
+        status: await getLoginPersistenceStatus()
+      };
+    }
+  }
+  return {
+    ok: true,
+    message: "已关闭保持本机登录。现有登录状态不会被清除，将在原期限或注销后失效。",
+    status: await getLoginPersistenceStatus()
+  };
+}
+
+export function createLoginPersistenceApi(): LoginPersistenceApi {
+  return {
+    getStatus: getLoginPersistenceStatus,
+    enable: enableLoginPersistence,
+    disable: disableLoginPersistence,
+    recheck: recheckRememberedLogin
+  };
+}
+
+let responseObserver: PerformanceObserver | undefined;
+let messageListener: ((event: MessageEvent) => void) | undefined;
+let cookieStoreListener: ((event: CookieChangeEventLike) => void) | undefined;
+let observedCookieStore: CookieStoreLike | undefined;
+let delayedRecheckTimer: ReturnType<typeof setTimeout> | undefined;
+
+function getCookieStore(): CookieStoreLike | undefined {
+  const candidate = (globalThis as unknown as { cookieStore?: CookieStoreLike }).cookieStore;
+  if (candidate && typeof candidate.addEventListener === "function" && typeof candidate.removeEventListener === "function") {
+    return candidate;
+  }
+  return undefined;
+}
+
+function scheduleDelayedRecheck(): void {
+  if (delayedRecheckTimer !== undefined) clearTimeout(delayedRecheckTimer);
+  delayedRecheckTimer = setTimeout(() => {
+    delayedRecheckTimer = undefined;
+    void recheckRememberedLogin();
+  }, delayedRecheckMs);
+}
+
+function triggerObservedRecheck(): void {
+  void recheckRememberedLogin();
+  scheduleDelayedRecheck();
+}
+
+function stopObservingLoginUpdates(): void {
+  if (delayedRecheckTimer !== undefined) {
+    clearTimeout(delayedRecheckTimer);
+    delayedRecheckTimer = undefined;
+  }
+  if (responseObserver) {
+    responseObserver.disconnect();
+    responseObserver = undefined;
+  }
+  if (messageListener && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+    window.removeEventListener("message", messageListener);
+    messageListener = undefined;
+  }
+  if (cookieStoreListener && observedCookieStore) {
+    try { observedCookieStore.removeEventListener("change", cookieStoreListener); } catch { /* 忽略清理异常 */ }
+    cookieStoreListener = undefined;
+    observedCookieStore = undefined;
+  }
+}
+
+function startObservingLoginUpdates(): boolean {
+  let hasResourceObserver = Boolean(responseObserver);
+  if (!responseObserver && typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("resource") !== false) {
+    const originPrefix = location.origin + "/";
+    // 同源接口响应可能重新签发会话 Cookie，且 WeGame SDK 会在响应后异步通过 document.cookie 写入。
+    try {
+      const observer = new PerformanceObserver(batch => {
+        const hasWeGameResponse = batch.getEntries().some(entry => {
+          const { initiatorType, name } = entry as PerformanceResourceTiming;
+          return (initiatorType === "fetch" || initiatorType === "xmlhttprequest") && name.startsWith(originPrefix);
+        });
+        if (hasWeGameResponse) triggerObservedRecheck();
+      });
+      observer.observe({ entryTypes: ["resource"] });
+      responseObserver = observer;
+      hasResourceObserver = true;
+    } catch {
+      // 管理器无法提供资源计时时，继续使用其他事件与页面生命周期复查。
+    }
+  }
+
+  // WeGame 弹窗 iframe 完成登录后由同源 third_callback.html 向顶层发送 wegame_login_finish。
+  if (!messageListener && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    messageListener = (event: MessageEvent) => {
+      if (event.origin === location.origin && event.data === "wegame_login_finish") {
+        triggerObservedRecheck();
+      }
+    };
+    window.addEventListener("message", messageListener);
+  }
+
+  // Chromium/Edge 的 CookieStore 能直接捕获同域及 iframe 写入的会话登录 Cookie，避免与 SDK 异步写 Cookie 竞态。
+  let hasCookieStoreObserver = Boolean(cookieStoreListener);
+  if (!cookieStoreListener) {
+    const store = getCookieStore();
+    if (store) {
+      try {
+        const listener = (event: CookieChangeEventLike) => {
+          const hasSessionLoginCookie = event.changed?.some(
+            cookie => typeof cookie.name === "string" && watchedLoginCookieNames.has(cookie.name) && cookie.expires == null
+          );
+          if (hasSessionLoginCookie) void recheckRememberedLogin();
+        };
+        store.addEventListener("change", listener);
+        cookieStoreListener = listener;
+        observedCookieStore = store;
+        hasCookieStoreObserver = true;
+      } catch {
+        // 不支持 CookieStore 监听时退回资源计时与生命周期复查。
+      }
+    }
+  }
+
+  return hasResourceObserver || hasCookieStoreObserver;
 }
 
 let rechecking = false;
+let recheckPending = false;
 export async function recheckRememberedLogin(): Promise<void> {
-  if (rechecking || !canRememberLoginHere() || document.visibilityState === "hidden" || typeof GM === "undefined" || !GM?.getValue) return;
+  if (!canRememberLoginHere() || typeof GM === "undefined" || !GM?.getValue) return;
+  if (rechecking) {
+    recheckPending = true;
+    return;
+  }
   rechecking = true;
   try {
-    const saved = await GM.getValue<LoginPreference | null>(preferenceKey, null);
-    if (!saved) return;
-    const now = Math.floor(Date.now() / 1000);
-    if (typeof saved.accountId !== "string" || !/^[1-9]\d*$/.test(saved.accountId) ||
-        !Number.isSafeInteger(saved.expiresAtSeconds) || saved.expiresAtSeconds <= now || saved.expiresAtSeconds > now + retentionSeconds) {
-      await GM.setValue?.(preferenceKey, null);
-      return;
-    }
-    await saveLoginUntil(saved.expiresAtSeconds, saved.accountId);
+    do {
+      recheckPending = false;
+      const saved = await readValidPreference();
+      if (!saved) {
+        stopObservingLoginUpdates();
+        lastRecheckError = null;
+        continue;
+      }
+      startObservingLoginUpdates();
+      const result = await saveLoginUntil(saved.expiresAtSeconds, saved.accountId);
+      lastRecheckError = "error" in result ? result.error : null;
+      // 若检查过程中又收到接口响应，合并为一次复查，读取浏览器此刻的登录状态。
+    } while (recheckPending);
   } catch {
     // 管理器存储不可用时，浏览器仍按已写入的期限保留 Cookie。
   } finally {

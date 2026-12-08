@@ -1,8 +1,12 @@
 import { isHelperPage } from "./host";
 import { createUiLoader, diagnosticsText, errorMessage } from "./loader";
-import type { MountedUi } from "./types";
+import type { LoginPersistenceApi, MountedUi } from "./types";
 
-export function createPanel(log: (...args: unknown[]) => void, warn: (...args: unknown[]) => void) {
+export function createPanel(
+  log: (...args: unknown[]) => void,
+  warn: (...args: unknown[]) => void,
+  loginPersistence?: LoginPersistenceApi
+) {
   const VERSION = __VERSION__;
   const Z = "2147483000";
   const STYLE_ID = "lol-tft-entry-style";
@@ -85,12 +89,14 @@ export function createPanel(log: (...args: unknown[]) => void, warn: (...args: u
     const current = getLib();
     if (current && typeof current.mountHelperLogin === "function") {
       clearHelperLoadError();
-      current.mountHelperLogin();
+      current.mountHelperLogin(loginPersistence ? { loginPersistence } : undefined);
       return;
     }
     ensureLib().then(function (loaded) {
       clearHelperLoadError();
-      if (loaded && typeof loaded.mountHelperLogin === "function") loaded.mountHelperLogin();
+      if (loaded && typeof loaded.mountHelperLogin === "function") {
+        loaded.mountHelperLogin(loginPersistence ? { loginPersistence } : undefined);
+      }
     }).catch(function (error) {
       warn("助手面板 UI 加载失败：", error);
       showHelperLoadError(error);
@@ -273,7 +279,7 @@ export function createPanel(log: (...args: unknown[]) => void, warn: (...args: u
       // 需要登录时由应用内「登录 / 重新登录」按钮按需注入。
       if (currentGeneration !== generation || overlay !== currentOverlay || !host.isConnected) return;
       host.textContent = "";
-      mounted = lib.mountLolTft({ host: host });
+      mounted = lib.mountLolTft(loginPersistence ? { host: host, loginPersistence: loginPersistence } : { host: host });
       log("面板已挂载");
     } catch (error) {
       if (currentGeneration !== generation || overlay !== currentOverlay || !host.isConnected) return;

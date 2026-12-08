@@ -14,6 +14,7 @@ for (const mode of ["脚本菜单", "专用窗口"]) test(mode + "：重开后�
   const accountExpiry = startSeconds + 7 * daySeconds;
   const monthlyExpiry = startSeconds + 30 * daySeconds;
   let validTicket = "fixture-only";
+  let renewals = 0;
 
   for (const step of ["登录", "重开", "注销后重开"]) {
     const context = await chromium.launchPersistentContext(profile, {
@@ -25,14 +26,12 @@ for (const mode of ["脚本菜单", "专用窗口"]) test(mode + "：重开后�
       await context.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== origin) return route.abort();
-        if (url.pathname === "/account") {
+        if (url.pathname === "/account" || url.pathname === "/rotate") {
           const cookies = await route.request().headerValue("cookie");
           const fields = cookies?.split(/;\s*/) ?? [];
           const valid = fields.includes("tgp_ticket=" + validTicket) && fields.includes("p_uin=o10001");
-          return route.fulfill({ status: valid ? 200 : 401, body: "" });
-        }
-        if (url.pathname === "/rotate") {
-          validTicket = "fixture-reissued";
+          if (!valid || url.pathname === "/account") return route.fulfill({ status: valid ? 200 : 401, body: "" });
+          validTicket = "fixture-reissued-" + ++renewals;
           return route.fulfill({ headers: { "set-cookie": "tgp_ticket=" + validTicket + "; Path=/; Secure; HttpOnly" }, body: "" });
         }
         if (url.pathname === "/logout") {
@@ -93,12 +92,25 @@ for (const mode of ["脚本菜单", "专用窗口"]) test(mode + "：重开后�
         await dialog;
         expect((await context.cookies(origin)).find(item => item.name === "tgp_ticket")?.expires).toBe(monthlyExpiry);
 
-        // 第八天官网签发新的会话票据，重新打开页面后仍以首次点选的日期为准。
         await page.clock.setFixedTime(new Date((startSeconds + 8 * daySeconds) * 1000));
-        await page.evaluate(async () => { await fetch("/rotate"); });
-        expect((await context.cookies(origin)).find(item => item.name === "tgp_ticket")?.expires).toBe(-1);
-        await page.reload();
-        await expect.poll(async () => (await context.cookies(origin)).find(item => item.name === "tgp_ticket")?.expires).toBe(monthlyExpiry);
+      }
+      if (mode === "脚本菜单" && step !== "注销后重开") {
+        // 手动启用的页面和重启后的新页面都能处理原地换票，全程不刷新或切换标签页。
+        expect(await page.evaluate(async () => (await fetch("/rotate")).status)).toBe(200);
+        await expect.poll(async () => {
+          const ticket = (await context.cookies(origin)).find(item => item.name === "tgp_ticket");
+          return ticket?.value === validTicket ? ticket.expires : null;
+        }, { message: "本页新签发的会话应在关闭前保存到原定截止日期", timeout: 5000 }).toBe(monthlyExpiry);
+
+        // 模拟 WeGame SDK 异步通过 document.cookie 将登录 Cookie 写回会话 Cookie，以及弹窗 iframe 发送 wegame_login_finish。
+        await page.evaluate(() => {
+          document.cookie = "p_uin=o10001; Path=/; Secure; SameSite=Strict";
+          window.postMessage("wegame_login_finish", location.origin);
+        });
+        await expect.poll(async () => {
+          const account = (await context.cookies(origin)).find(item => item.name === "p_uin");
+          return account?.expires ?? null;
+        }, { message: "被 SDK 改回会话的 Cookie 应在关闭前恢复为原定截止日期", timeout: 5000 }).toBe(monthlyExpiry);
       }
       if (mode === "脚本菜单" && step === "重开") {
         expect((await context.cookies(origin)).some(item => item.name === "unrelated")).toBe(false);
