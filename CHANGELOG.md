@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [2.25.1] - 2026-12-09
+
+### Added
+
+- 历史对局详情新增 IndexedDB LRU 持久化缓存（`lol_tft_battle_detail_v1`，按区服/账号类型/玩家/对局 ID 隔离，上限 120 局 / 4 MiB / 7 天，仅缓存完整 WeGame 详情），并在设置面板展示与统一清理。
+- 新增历次已修缺陷的属性测试套件（`tests/bugProperties.test.ts`），覆盖登录持久化、弹窗焦点/Esc、CSS 变量与 WCAG AA 对比度、KDA/伤害条、海克斯排序与收藏撤销等不变量。
+
+### Changed
+
+- 将仅开发期使用的 `DevDataBar` 组件与样式移出生产用户脚本构建，并合并 `app.css` 重复基础与状态规则（源码精简 254 行，UI bundle 净减至 385.3 KB）。
+- 将纯逻辑单测分流至 `@vitest-environment node`，降低全量单测 jsdom 环境初始化开销。
+
+### Fixed
+
+- 修复设置面板「登录状态保持」两处未定义 CSS 变量引用（`--accent-gold` → `--accent-bright`、`--color-loss` → `--loss`）。
+
 ## [2.25.0] - 2026-12-08
 
 ### Added

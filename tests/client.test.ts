@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { lolBattleApi } from "../src/api/client";
 import { ApiError } from "../src/api/errors";

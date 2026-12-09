@@ -8,6 +8,11 @@ import { toPlayerQueryParams } from "./usePlayerParams";
 import { useAsyncData } from "./useAsyncData";
 import { useLoginAction } from "./useLoginAction";
 import { triggerLogin, waitForLogin } from "../utils/wegameLogin";
+import {
+  clearPersistedBattleDetails,
+  readPersistedBattleDetail,
+  writePersistedBattleDetail
+} from "../utils/battleDetailStore";
 
 /** 详情数据来源：wegame = 官方接口（含搜索定位后的重试），mlol = 掌盟公开数据 */
 export type DetailSource = "wegame" | "mlol";
@@ -57,10 +62,11 @@ function rememberDetail(key: string, value: GetBattleDetailLike): void {
   }
 }
 
-/** 测试/调试用：清空详情短期缓存 */
+/** 清理战绩详情内存与本机持久化缓存 */
 export function clearBattleDetailCache(): void {
   detailCache.clear();
   detailInflight.clear();
+  void clearPersistedBattleDetails();
 }
 export function useBattleDetail(options: { props: BattleDetailRequestProps }) {
   const props = options.props;
@@ -76,6 +82,10 @@ export function useBattleDetail(options: { props: BattleDetailRequestProps }) {
       const requestProps = { ...props };
       const task = (async () => {
         const signal = controller.signal;
+        const persisted = await readPersistedBattleDetail(cacheKey);
+        if (signal.aborted) throw new DOMException("aborted", "AbortError");
+        if (persisted) return persisted;
+
         const playerParams = toPlayerQueryParams({ area: requestProps.area, accountType: requestProps.accountType, id: requestProps.id });
         const trail: string[] = [];
         const codeOf = (error: unknown): string => {
@@ -134,7 +144,12 @@ export function useBattleDetail(options: { props: BattleDetailRequestProps }) {
         controller,
         subscribers: 0,
         promise: task.then((value) => {
-          if (!controller.signal.aborted && detailInflight.get(cacheKey) === created) rememberDetail(cacheKey, value);
+          if (!controller.signal.aborted && detailInflight.get(cacheKey) === created) {
+            rememberDetail(cacheKey, value);
+            if (value.source === "wegame") {
+              void writePersistedBattleDetail(cacheKey, { ...value, source: "wegame" });
+            }
+          }
           return value;
         }).finally(() => {
           if (detailInflight.get(cacheKey) === created) detailInflight.delete(cacheKey);

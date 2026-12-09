@@ -1,4 +1,4 @@
-import { createApp, type App as VueApp } from "vue";
+import { createApp, type App as VueApp, type Component } from "vue";
 import type { Router } from "vue-router";
 import App from "./App.vue";
 import { createLolRouter } from "./router";
@@ -13,6 +13,10 @@ export interface MountOptions {
   shadow?: boolean;
   /** 用户脚本壳提供的登录持久化桥，仅在 WeGame HTTPS 顶层页面传入 */
   loginPersistence?: LoginPersistenceApi;
+  /** 仅开发站点挂载的浮层组件（生产用户脚本不打包） */
+  devOverlay?: Component;
+  /** 随 devOverlay 注入的附加样式 */
+  extraCss?: string;
 }
 
 export interface MountedInstance {
@@ -39,7 +43,7 @@ export function mountLolTft(options: MountOptions = {}): MountedInstance {
   const root: ParentNode = useShadow ? host.attachShadow({ mode: "open" }) : host;
 
   const style = document.createElement("style");
-  style.textContent = cssText;
+  style.textContent = options.extraCss ? cssText + "\n" + options.extraCss : cssText;
   root.appendChild(style);
 
   const container = document.createElement("div");
@@ -47,7 +51,7 @@ export function mountLolTft(options: MountOptions = {}): MountedInstance {
   root.appendChild(container);
 
   const unregisterLoginPersistence = registerLoginPersistenceApi(options.loginPersistence);
-  const app = createApp(App);
+  const app = createApp(App, options.devOverlay ? { devOverlay: options.devOverlay } : undefined);
   const loginWait = new AbortController();
   const router = createLolRouter(loginWait.signal);
   app.use(router);

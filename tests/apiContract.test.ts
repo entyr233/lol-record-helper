@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLolBattleApi, type LolBattleApi } from "../src/api/client";
 import { assertResponse } from "../src/api/contracts";

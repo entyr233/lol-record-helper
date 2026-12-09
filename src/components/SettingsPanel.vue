@@ -109,6 +109,7 @@ import { useFavorites } from "../composables/useFavorites";
 import { useRecentPlayers } from "../composables/useRecentPlayers";
 import { useSearchHistory } from "../composables/useSearchHistory";
 import { formatPersistenceDeadline, getLoginPersistenceApi, type LoginPersistenceStatus } from "../utils/loginPersistence";
+import { getPersistedBattleDetailStats, type PersistedBattleDetailStats } from "../utils/battleDetailStore";
 import {
   MEMORY_ONLY_CATEGORY,
   formatBytes,
@@ -146,6 +147,7 @@ let confirmTrigger: HTMLElement | null = null;
 const loginPersistence = getLoginPersistenceApi();
 const persistenceStatus = ref<LoginPersistenceStatus | null>(null);
 const persistenceBusy = ref(false);
+const battleDetailStats = ref<PersistedBattleDetailStats>({ count: 0, bytes: 0 });
 let isUnmounted = false;
 
 const persistenceBadgeText = computed(() => {
@@ -224,8 +226,14 @@ async function disablePersistence(): Promise<void> {
   }
 }
 
+async function refreshBattleDetailStats(): Promise<void> {
+  const stats = await getPersistedBattleDetailStats();
+  if (!isUnmounted) battleDetailStats.value = stats;
+}
+
 onMounted(() => {
   void refreshPersistenceStatus();
+  void refreshBattleDetailStats();
 });
 
 onBeforeUnmount(() => {
@@ -242,7 +250,7 @@ const categories = computed<SettingsCategory[]>(() => {
   void recentPlayers.value.length;
   void historyNames.value.length;
   return [
-    { ...MEMORY_ONLY_CATEGORY, keys: [], bytes: 0 },
+    { ...MEMORY_ONLY_CATEGORY, keys: [], bytes: battleDetailStats.value.bytes },
     ...listLocalDataCategories()
   ];
 });
@@ -274,7 +282,9 @@ const diagnostics = computed(() => {
 function categoryMeta(category: SettingsCategory): string {
   switch (category.id) {
     case "battle":
-      return "内存缓存";
+      return battleDetailStats.value.count > 0
+        ? `内存 + 本机已缓存 ${battleDetailStats.value.count} 局详情`
+        : "内存缓存";
     case "favorites":
       return favorites.value.length + " 位玩家";
     case "recent":
@@ -378,7 +388,8 @@ function clearCategory(category: SettingsCategory): void {
     case "battle":
       clearBattleFeedCache();
       clearBattleDetailCache();
-      setNotice("已清理战绩内存缓存");
+      battleDetailStats.value = { count: 0, bytes: 0 };
+      setNotice("已清理战绩缓存");
       break;
     case "recent":
       clearRecentPlayers();
@@ -417,6 +428,7 @@ function clearAll(): void {
     onConfirm: () => {
       clearBattleFeedCache();
       clearBattleDetailCache();
+      battleDetailStats.value = { count: 0, bytes: 0 };
       clearAramggCache();
       clearAramggApiKey();
       clearStaticDataCache();

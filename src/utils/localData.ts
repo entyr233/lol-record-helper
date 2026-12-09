@@ -83,11 +83,11 @@ export const LOCAL_DATA_CATEGORIES: LocalDataCategoryDefinition[] = [
   }
 ];
 
-/** 战绩列表/详情缓存只存在内存中，不在 localStorage；由设置面板调用清理函数。 */
+/** 战绩列表内存缓存 + 历史对局详情 IndexedDB 缓存；由设置面板统一展示与清理。 */
 export const MEMORY_ONLY_CATEGORY = {
   id: "battle" as const,
   label: "战绩内存缓存",
-  description: "对局列表与 10 人详情；关闭页面后自然释放"
+  description: "对局列表内存缓存与历史 10 人详情本机缓存（最多 120 局 / 7 天）"
 };
 
 function safeStorage(kind: "localStorage" | "sessionStorage"): Storage | null {

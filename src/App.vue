@@ -6,14 +6,15 @@
         <component :is="Component" :key="route.fullPath" />
       </router-view>
     </section>
-    <DevDataBar v-if="isDev" />
+    <component :is="devOverlay" v-if="devOverlay" />
   </div>
 </template>
 
 <script setup lang="ts">
+import type { Component as VueComponent } from "vue";
 import AppHeader from "./components/AppHeader.vue";
-import DevDataBar from "./components/DevDataBar.vue";
 
-const isDev = import.meta.env.DEV;
-
+defineProps<{
+  devOverlay?: VueComponent;
+}>();
 </script>
